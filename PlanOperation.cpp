@@ -240,7 +240,7 @@ bool load(const Lease& l,Record& r) {
 
 // The only automatic recovery destination is the Windows Balanced plan.
 // A manual change wins, even if a game is still running.
-Result restore(const Lease& l,bool external=false) {
+Result restore(const Lease& l,const GUID* observedChange=nullptr) {
     if (absent(l.file)) {
         const auto backup=l.file+L".bak";
         if (absent(backup)) return removeFile(l.file+L".tmp") ? Result::NoChange : Result::Pending;
@@ -251,7 +251,11 @@ Result restore(const Lease& l,bool external=false) {
     if (r.phase==Phase::Done || r.phase==Phase::Override)
         return clear(l) ? (r.phase==Phase::Done ? Result::Restored : Result::Changed) : Result::Pending;
     GUID now{};
-    if (!readPlan(now)) return Result::Pending;
+    if (observedChange) now=*observedChange;
+    else if (!readPlan(now)) return Result::Pending;
+    // A user may have picked Balanced just before the game exited. Preserve
+    // that choice across overlapping games, even if the poll missed it.
+    const bool external=observedChange || (r.phase==Phase::Applied && now!=r.target);
     if (now==r.target && !external) {
         if (PowerSetActiveScheme(nullptr,&balanced)!=ERROR_SUCCESS ||
             !readPlan(now) || now!=balanced) return Result::Pending;
@@ -288,8 +292,9 @@ Result Run(HANDLE stop,HANDLE widget,HANDLE game,HANDLE confirmed) {
     if (!save(lease,r)) return Result::Pending;
     GUID now{};
     if (WaitForMultipleObjects(3,handles,FALSE,0)!=WAIT_TIMEOUT || !onAC() ||
-        !consoleSession() || !readPlan(now) || now!=r.original)
+        !consoleSession() || !readPlan(now))
         return clear(lease) ? Result::Cancelled : Result::Pending;
+    if (now!=r.original) return clear(lease) ? Result::Changed : Result::Pending;
     const DWORD rc=now==r.target ? ERROR_SUCCESS : PowerSetActiveScheme(nullptr,&r.target);
     if (!readPlan(now)) return restore(lease)==Result::Pending ? Result::Pending : Result::Failed;
     if (now!=r.target) return clear(lease) ? Result::Failed : Result::Pending;
@@ -301,7 +306,7 @@ Result Run(HANDLE stop,HANDLE widget,HANDLE game,HANDLE confirmed) {
         if (WaitForMultipleObjects(3,handles,FALSE,1500)!=WAIT_TIMEOUT || !onAC() || !consoleSession())
             return restore(lease);
         if (!readPlan(now)) return restore(lease);
-        if (now!=r.target) return restore(lease,true);
+        if (now!=r.target) return restore(lease,&now);
     }
 }
 }

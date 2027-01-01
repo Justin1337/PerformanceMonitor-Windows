@@ -14,6 +14,5 @@ struct SteamGame
     std::vector<std::wstring> candidates; // Absolute paths pending user confirmation.
 };
 
-std::vector<SteamGame> SteamDetectInstalledGames();
 // Read-only discovery. Only Steam entries have a nonzero appId.
 std::vector<SteamGame> DetectInstalledGames();

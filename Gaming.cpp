@@ -44,18 +44,6 @@ DWORD foreground()
     GetWindowThreadProcessId(GetForegroundWindow(),&pid);
     return pid;
 }
-bool protectedImage(wstring path)
-{
-    std::transform(path.begin(),path.end(),path.begin(),[](wchar_t c){ return wchar_t(towlower(c)); });
-    const auto name = fs::path(path).filename().wstring();
-    if (path.find(L"\\windows\\") != wstring::npos || name.size() < 5 ||
-        name.substr(name.size()-4) != L".exe") return true;
-    for (auto part : {L"launcher",L"helper",L"updater",L"crash",L"chrome",L"firefox",
-        L"msedge",L"brave",L"opera.exe",L"browser",L"vlc.exe",L"monitoring.exe",
-        L"steam.exe",L"anticheat",L"battleye",L"discord",L"teams.exe",L"webview"})
-        if (name.find(part) != wstring::npos) return true;
-    return false;
-}
 bool matches(const wstring& path, const wstring& expected)
 {
     return !expected.empty() && !path.empty() && !_wcsicmp(path.c_str(),expected.c_str());
@@ -89,11 +77,7 @@ bool containsPath(const Paths& list,const wstring& path)
     return std::any_of(list.begin(),list.end(),[&](const auto& entry){ return matches(entry,path); });
 }
 
-bool localGame(const wstring& path)
-{
-    return path.size()>3 && path.size()<=2000 && path[1]==L':' && path[2]==L'\\' &&
-        path.find_first_of(L"\r\n\"")==wstring::npos && !protectedImage(path);
-}
+using GamePicker::Detail::gamePath;
 
 // Only full paths can enter either matcher. An exclusion applies to
 // the whole installation, even if a launcher starts suggesting a different EXE.
@@ -101,7 +85,7 @@ Paths resolveGames(const GamePicker::Preferences& prefs)
 {
     Paths result;
     auto add=[&](const wstring& file) {
-        if (!localGame(file) || !GamePicker::Detail::usable(file)) return;
+        if (!GamePicker::Detail::usable(file)) return;
         std::error_code ec;
         auto path=fs::canonical(file,ec).wstring();
         if (ec || !GamePicker::Detail::usable(path) || containsPath(result,path)) return;
@@ -110,13 +94,14 @@ Paths resolveGames(const GamePicker::Preferences& prefs)
     };
     for (const auto& file:prefs.included) add(file);
     if (!prefs.all) return result;
+    // Only usable overrides suppress the launcher's current executable.
+    // In Selected games mode the explicit list above remains authoritative.
+    const auto overrides=result;
     for (const auto& entry:DetectInstalledGames()) {
-        auto belongs=[&](const wstring& path) {
-            return GamePicker::Detail::inside(path,entry.installDir) || containsPath(entry.candidates,path);
-        };
+        auto belongs=[&](const wstring& path) { return GamePicker::Detail::belongs(entry,path); };
         if (std::any_of(prefs.excluded.begin(),prefs.excluded.end(),belongs)) {
             result.erase(std::remove_if(result.begin(),result.end(),belongs),result.end());
-        } else if (std::none_of(prefs.included.begin(),prefs.included.end(),belongs)) {
+        } else if (std::none_of(overrides.begin(),overrides.end(),belongs)) {
             add(entry.exePath);
         }
     }
@@ -246,7 +231,7 @@ void loadGames()
 {
     useUltimate=false;
     selected=stored(L"Spiel",L"EXE");
-    if (!localGame(selected)) selected.clear();
+    if (!gamePath(selected)) selected.clear();
     const auto mode=stored(L"Library",L"Mode");
     if (mode.empty()) {
         // Keep the Auto state only for the previously selected executable.
@@ -265,7 +250,7 @@ void loadGames()
             if (n>maxEntries) return false;
             for (UINT i=0;i<n;++i) {
                 auto path=stored(L"Library",prefix+std::to_wstring(i));
-                if (!localGame(path)) return false;
+                if (!gamePath(path)) return false;
                 list.push_back(std::move(path));
             }
             return true;
@@ -298,7 +283,7 @@ bool saveGames()
     auto append=[&](const wchar_t* countKey,const wchar_t* prefix,const Paths& list) {
         data+=wstring(countKey)+L"="+std::to_wstring(list.size())+L"\r\n";
         for (size_t i=0;i<list.size();++i) {
-            if (!localGame(list[i])) return false;
+            if (!gamePath(list[i])) return false;
             data+=prefix+std::to_wstring(i)+L"="+list[i]+L"\r\n";
         }
         return true;
@@ -356,7 +341,7 @@ bool choose(HWND hwnd,bool turnOn=false)
 void refreshFor(DWORD pid,const wstring& path)
 {
     if (!choices.all || !enabled || choosing || Running() || scanning.valid() ||
-        pid==scannedPid || !localGame(path) || GetTickCount64()<nextScan) return;
+        pid==scannedPid || !gamePath(path) || GetTickCount64()<nextScan) return;
     nextScan=GetTickCount64()+60000;
     scannedPid=pid;
     try {

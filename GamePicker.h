@@ -27,19 +27,29 @@ inline bool contains(const Text& text, const Text& query) {
         FIND_FROMSTART | NORM_IGNORECASE, text.c_str(), -1, query.c_str(), -1,
         nullptr, nullptr, nullptr, 0) >= 0;
 }
-inline bool usable(const Text& file) {
+// Saved paths can outlive a launcher update. Check path policy separately
+// from whether the executable is currently installed.
+inline bool gamePath(const Text& file) {
     if (file.size()<7 || file.size()>2000 || file[1]!=L':' || file[2]!=L'\\' ||
-        file.find_first_of(L":*?\"<>|/",2)!=Text::npos || file.find(L"\\..\\")!=Text::npos) return false;
+        file.find_first_of(L":*?\"<>|/\r\n",2)!=Text::npos || file.find(L"\\..\\")!=Text::npos) return false;
     Text path=file;
     std::transform(path.begin(),path.end(),path.begin(),[](wchar_t c){return wchar_t(towlower(c));});
     const auto name=path.substr(path.find_last_of(L'\\')+1);
     if (name.size()<5 || name.substr(name.size()-4)!=L".exe" || path.find(L"\\windows\\")!=Text::npos) return false;
     for (auto part : {L"launcher",L"helper",L"updater",L"crash",L"chrome",L"firefox",L"msedge",
         L"brave",L"opera.exe",L"browser",L"vlc.exe",L"monitoring.exe",L"steam.exe",L"anticheat",
-        L"battleye",L"discord",L"teams.exe",L"webview",L"unins",L"setup",L"redist",L"_eac",L"_be.exe",
+        L"battleye",L"discord",L"teams.exe",L"webview"})
+        if (name.find(part)!=Text::npos) return false;
+    return true;
+}
+inline bool usable(const Text& file) {
+    if (!gamePath(file)) return false;
+    auto name=file.substr(file.find_last_of(L'\\')+1);
+    std::transform(name.begin(),name.end(),name.begin(),[](wchar_t c){return wchar_t(towlower(c));});
+    for (auto part : {L"unins",L"setup",L"redist",L"_eac",L"_be.exe",
         L"start_protected_game",L"bootstrapper",L"installer",L"cefsubprocess"})
         if (name.find(part)!=Text::npos) return false;
-    const auto drive=GetDriveTypeW(path.substr(0,3).c_str());
+    const auto drive=GetDriveTypeW(file.substr(0,3).c_str());
     if (drive!=DRIVE_FIXED && drive!=DRIVE_REMOVABLE) return false;
     const auto attr=GetFileAttributesW(file.c_str());
     return attr!=INVALID_FILE_ATTRIBUTES && !(attr&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_OFFLINE));
@@ -47,8 +57,13 @@ inline bool usable(const Text& file) {
 inline bool member(const SteamGame& game,const Text& file) {
     return std::any_of(game.candidates.begin(),game.candidates.end(),[&](const Text& x){return same(file,x);});
 }
+// Exclusions follow an installation even if a patch replaced its executable.
+// Manually added programs in the same folder remain independent.
+inline bool belongs(const SteamGame& game,const Text& file) {
+    return member(game,file) || (game.launcher!=L"Manual" && inside(file,game.installDir));
+}
 inline void removeTitle(std::vector<Text>& paths,const SteamGame& game) {
-    paths.erase(std::remove_if(paths.begin(),paths.end(),[&](const Text& file){return member(game,file);}),paths.end());
+    paths.erase(std::remove_if(paths.begin(),paths.end(),[&](const Text& file){return belongs(game,file);}),paths.end());
 }
 
 // All state belongs to this invocation. List indices refer to the filtered
@@ -71,7 +86,7 @@ struct Picker {
         if (!choices.all) return !included(game).empty();
         if ((game.launcher==L"Manual" || game.exePath.empty()) && included(game).empty()) return false;
         return std::none_of(choices.excluded.begin(),choices.excluded.end(),
-            [&](const Text& file){return member(game,file);});
+            [&](const Text& file){return belongs(game,file);});
     }
     size_t count() const {
         return size_t(std::count_if(catalog.begin(),catalog.end(),[&](const SteamGame& g){return checked(g);}));

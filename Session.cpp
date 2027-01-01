@@ -237,6 +237,9 @@ Result restore(const Writer& w) {
     if (!same(live, r.target)) return Open; // A path mismatch alone does not establish process exit.
     DWORD value = GetPriorityClass(p);
     if (!value) return Denied;
+    // A recorded conflict ends our ownership, even if another writer
+    // subsequently chooses the same priority the guard had applied.
+    if (r.stage == Stage::Conflict && value == r.intended) return Conflict;
     if (value == r.intended) {
         Handle writer(OpenProcess(writeProcess, FALSE, r.target.pid));
         Identity verified{};

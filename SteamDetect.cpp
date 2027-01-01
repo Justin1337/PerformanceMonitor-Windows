@@ -478,14 +478,6 @@ namespace
     }
 }
 
-std::vector<SteamGame> SteamDetectInstalledGames()
-{
-    Games list;
-    Steam(list);
-    Sort(list);
-    return list;
-}
-
 std::vector<SteamGame> DetectInstalledGames()
 {
     Games list;
