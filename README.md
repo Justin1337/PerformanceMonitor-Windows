@@ -21,7 +21,7 @@ A small native Windows widget for CPU, memory, GPU, disk, network and GPU temper
 | Metrics | Use **Show** for a reading and **Graph** for its history. Turning on a graph also turns on the reading. Hiding the reading turns off its graph. |
 | Themes | Select System, Light or Dark and preview the widget palettes. |
 | Appearance | Adjust colors, opacity, corners and fonts for values with or without graphs. |
-| Behavior | Choose the layout, automatic sizing, dragging, always-on-top, Gaming button and Windows startup. |
+| Behavior | Choose the layout, automatic sizing, dragging, always-on-top, Gaming button, clock and Windows startup. |
 
 | Metrics | Themes |
 | :---: | :---: |
@@ -30,6 +30,14 @@ A small native Windows widget for CPU, memory, GPU, disk, network and GPU temper
 With **Horizontal** layout, each graph sits below its reading. With **Vertical** layout it sits alongside it. Switching off a graph leaves the reading visible. Only the selected graphs are drawn. A single dot marks the first sample, and gaps indicate missing readings.
 
 **Same font with graphs** in **Appearance** keeps the value font, size and weight when you turn on a graph. Clear it to use a separate font. An upgrade keeps a previously customized graph font.
+
+### Clock
+
+![Clock above the vertical widget with a sample date and time](docs/images/widget-clock.png)
+
+In **Settings → Behavior**, turn on **Show clock**. Choose **Above** or **Below** to show the clock on that side. The switch remembers the selected side when you hide the clock. The date and time use the **Value font** family and italic setting from **Appearance**. Drag **Time weight** to adjust the digits from Light to Black without changing the date or the metric fonts. You can also right-click either widget and choose **Clock**. A separate panel shows the local date in your Windows regional format and the time in 24-hour format. It follows the widget when moved and uses the same colors, opacity and corners.
+
+If there is too little space on the selected side, the clock uses the other side on the same display. It returns to your preferred side when space is available. Choose **Clock → Off** to hide it. The clock starts off by default.
 
 ### Themes and colors
 
@@ -111,7 +119,7 @@ Each command rebuilds the solution and verifies the output's product information
 
 ### Maintainer packaging
 
-After verifying both Release builds, run `.\scripts\Package.ps1 -Tag v1.3.5 -SigningThumbprint $thumbprint` with the tag matching `Version.h`. The signing certificate must be in the current user's Windows certificate store and match the public key in `UpdateKey.h`. The script packages the existing binaries with a signed manifest for each architecture under `artifacts\<tag>`. Publish all six files together as a stable release.
+After verifying both Release builds, run `.\scripts\Package.ps1 -Tag v1.3.6 -SigningThumbprint $thumbprint` with the tag matching `Version.h`. The signing certificate must be in the current user's Windows certificate store and match the public key in `UpdateKey.h`. The script packages the existing binaries with a signed manifest for each architecture under `artifacts\<tag>`. Publish all six files together as a stable release.
 
 ## License
 

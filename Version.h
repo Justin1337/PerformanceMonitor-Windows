@@ -3,7 +3,7 @@
 // Shared version for the UI, PE resources and release packages.
 #define LM_MAJOR 1
 #define LM_MINOR 3
-#define LM_PATCH 5
+#define LM_PATCH 6
 #define LM_STRING_INNER(n) #n
 #define LM_STRING(n) LM_STRING_INNER(n)
 #define LM_WIDE_INNER(n) L##n

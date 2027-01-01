@@ -8,6 +8,7 @@
 #include "Resource.h"
 #include <wtsapi32.h>
 #include <cmath>
+#include <tuple>
 #pragma comment(lib, "wtsapi32.lib")
 
 static UINT taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
@@ -127,6 +128,14 @@ static void ShowContextMenu(HWND hwnd)
 
     AppendMenuW(menu, MF_STRING, IDM_TRAY_SHOW_SETTINGS, L"Settings");
     AppendMenuW(menu, MF_STRING, IDM_GAME, L"Gaming mode…");
+    if (HMENU clock=CreatePopupMenu()) {
+        AppendMenuW(clock,MF_STRING,IDM_CLOCK_OFF,L"Off");
+        AppendMenuW(clock,MF_STRING,IDM_CLOCK_ABOVE,L"Above");
+        AppendMenuW(clock,MF_STRING,IDM_CLOCK_BELOW,L"Below");
+        CheckMenuRadioItem(clock,IDM_CLOCK_OFF,IDM_CLOCK_BELOW,
+            IDM_CLOCK_OFF+(gS.showClock ? static_cast<int>(gS.clockPosition) : 0),MF_BYCOMMAND);
+        if (!AppendMenuW(menu,MF_POPUP,reinterpret_cast<UINT_PTR>(clock),L"Clock")) DestroyMenu(clock);
+    }
     AppendMenuW(menu, MF_STRING | (gS.greenGraphs ? MF_CHECKED : MF_UNCHECKED),
         WidgetSettings::greenGraphs, L"Green graphs");
     AppendMenuW(menu, MF_STRING, IDM_HIDE, hidden ? L"Show widget" : L"Hide widget");
@@ -370,6 +379,58 @@ static void ComputeDesiredWidgetSize(int& outW, int& outH)
 
 // ------------------------- Render Widget -----------------------------------
 
+static void addRoundRect(Gdiplus::GraphicsPath& path, float x, float y, float w, float h, float rad)
+{
+    if (rad <= 0.0f)
+    {
+        path.AddRectangle(Gdiplus::RectF(x, y, w, h));
+        return;
+    }
+    float d = rad * 2.0f;
+    path.StartFigure();
+    path.AddArc(x, y, d, d, 180, 90);
+    path.AddArc(x + w - d, y, d, d, 270, 90);
+    path.AddArc(x + w - d, y + h - d, d, d, 0, 90);
+    path.AddArc(x, y + h - d, d, d, 90, 90);
+    path.CloseFigure();
+}
+
+static void drawPanel(Gdiplus::Graphics& g,int W,int H,BYTE aBg,BYTE aText)
+{
+    const int r=ClampInt(gS.cornerRadiusPx,0,std::min({60,W/2,H/2}));
+    Gdiplus::GraphicsPath roundPath;
+    addRoundRect(roundPath, 0.0f, 0.0f, (float)W, (float)H, (float)r);
+
+    // A nonzero alpha preserves hit testing with an invisible background.
+    {
+        const BYTE aHit = 1;
+        Gdiplus::SolidBrush hit(Gdiplus::Color(aHit, 0, 0, 0));
+        g.FillPath(&hit, &roundPath);
+    }
+
+    if (aBg > 0)
+    {
+        Gdiplus::SolidBrush bg(Gdiplus::Color(aBg,
+            GetRValue(Palette::active.panel), GetGValue(Palette::active.panel), GetBValue(Palette::active.panel)));
+        g.FillPath(&bg, &roundPath);
+    }
+
+    // Border
+    if (gS.borderEnable && gS.borderPx > 0)
+    {
+        BYTE aBorder = (aBg > 0) ? aBg : aText;
+        if (aBorder > 0)
+        {
+            Gdiplus::Pen pen(
+                Gdiplus::Color(aBorder,
+                    GetRValue(Palette::active.border), GetGValue(Palette::active.border), GetBValue(Palette::active.border)),
+                (Gdiplus::REAL)gS.borderPx
+            );
+            g.DrawPath(&pen, &roundPath);
+        }
+    }
+}
+
 static void RenderWidget(HWND hwnd)
 {
     RECT rc{};
@@ -402,57 +463,7 @@ static void RenderWidget(HWND hwnd)
     const BYTE aText = high ? 255 : AlphaFromPct(gS.textAlphaPct);
     const BYTE aGraph = high ? 255 : AlphaFromPct(gS.graphAlphaPct);
 
-    int r = gS.cornerRadiusPx;
-    if (r < 0) r = 0;
-    if (r > 60) r = 60;
-
-    auto addRoundRect = [&](Gdiplus::GraphicsPath& path, float x, float y, float w, float h, float rad)
-        {
-            if (rad <= 0.0f)
-            {
-                path.AddRectangle(Gdiplus::RectF(x, y, w, h));
-                return;
-            }
-            float d = rad * 2.0f;
-            path.StartFigure();
-            path.AddArc(x, y, d, d, 180, 90);
-            path.AddArc(x + w - d, y, d, d, 270, 90);
-            path.AddArc(x + w - d, y + h - d, d, d, 0, 90);
-            path.AddArc(x, y + h - d, d, d, 90, 90);
-            path.CloseFigure();
-        };
-
-    Gdiplus::GraphicsPath roundPath;
-    addRoundRect(roundPath, 0.0f, 0.0f, (float)W, (float)H, (float)r);
-
-    // A nonzero alpha preserves hit testing with an invisible background.
-    {
-        const BYTE aHit = 1;
-        Gdiplus::SolidBrush hit(Gdiplus::Color(aHit, 0, 0, 0));
-        g.FillPath(&hit, &roundPath);
-    }
-
-    if (aBg > 0)
-    {
-        Gdiplus::SolidBrush bg(Gdiplus::Color(aBg,
-            GetRValue(Palette::active.panel), GetGValue(Palette::active.panel), GetBValue(Palette::active.panel)));
-        g.FillPath(&bg, &roundPath);
-    }
-
-    // Border
-    if (gS.borderEnable && gS.borderPx > 0)
-    {
-        BYTE aBorder = (aBg > 0) ? aBg : aText;
-        if (aBorder > 0)
-        {
-            Gdiplus::Pen pen(
-                Gdiplus::Color(aBorder,
-                    GetRValue(Palette::active.border), GetGValue(Palette::active.border), GetBValue(Palette::active.border)),
-                (Gdiplus::REAL)gS.borderPx
-            );
-            g.DrawPath(&pen, &roundPath);
-        }
-    }
+    drawPanel(g,W,H,aBg,aText);
 
     // Fonts
     const int pxMain = WidgetRowPx();
@@ -638,6 +649,215 @@ static void RenderWidget(HWND hwnd)
     ReleaseDC(nullptr, screen);
 }
 
+// An owned window keeps the metric layout, hit targets and saved anchor independent of the clock.
+namespace ClockWidget {
+RECT bounds(const RECT& owner,const RECT& work,int dpi,ClockPosition choice)
+{
+    if (choice==ClockPosition::Off || IsRectEmpty(&owner) || IsRectEmpty(&work)) return {};
+    const int gap=MulDiv(8,dpi,96);
+    const int width=std::min({int(owner.right-owner.left),int(work.right-work.left),MulDiv(360,dpi,96)});
+    const int height=std::min(MulDiv(112,dpi,96),MulDiv(width,49,100));
+    const int above=owner.top-work.top-gap, below=work.bottom-owner.bottom-gap;
+    if (std::max(above,below)<height || width<80 || height<40) return {};
+    const bool top=choice==ClockPosition::Above ? above>=height : below<height;
+    const int left=ClampInt(owner.left,work.left,work.right-width);
+    const int y=top ? owner.top-gap-height : owner.bottom+gap;
+    if (y<work.top || y+height>work.bottom) return {};
+    return {left,y,left+width,y+height};
+}
+
+void draw(Gdiplus::Graphics& g,int width,int height,int dpi,const SYSTEMTIME& local)
+{
+    using namespace Gdiplus;
+    const bool high=WidgetSettings::t.high;
+    const BYTE alpha=high ? 255 : AlphaFromPct(gS.textAlphaPct);
+    g.Clear(Color(0,0,0,0));
+    g.SetSmoothingMode(SmoothingModeAntiAlias);
+    drawPanel(g,width,height,high ? 255 : AlphaFromPct(Palette::opacity()),alpha);
+    g.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
+
+    wchar_t date[256]{},time[8]{};
+    if (!GetDateFormatEx(LOCALE_NAME_USER_DEFAULT,DATE_LONGDATE,&local,nullptr,date,_countof(date),nullptr))
+        swprintf_s(date,L"%04u-%02u-%02u",unsigned(local.wYear),unsigned(local.wMonth),unsigned(local.wDay));
+    swprintf_s(time,L"%02u\u2009:\u2009%02u",unsigned(local.wHour),unsigned(local.wMinute));
+    const auto text=Palette::active.text;
+    SolidBrush ink(Color(alpha,GetRValue(text),GetGValue(text),GetBValue(text)));
+    const auto& font=gS.fontMain;
+    FontFamily chosen(*font.lfFaceName ? font.lfFaceName : L"Segoe UI");
+    const auto* face=chosen.IsAvailable() ? &chosen : FontFamily::GenericSansSerif();
+    // Some families expose only italic or bold faces. Prefer a cut in the selected family.
+    int plain=font.lfItalic ? FontStyleItalic : FontStyleRegular;
+    if (!face->IsStyleAvailable(plain)) {
+        const int alternate=plain^FontStyleItalic;
+        if (face->IsStyleAvailable(alternate)) plain=alternate;
+        else if (face->IsStyleAvailable(plain|FontStyleBold)) plain|=FontStyleBold;
+        else if (face->IsStyleAvailable(alternate|FontStyleBold)) plain=alternate|FontStyleBold;
+        else face=FontFamily::GenericSansSerif();
+    }
+    const int weight=gS.clockWeight;
+    const bool bold=weight>=4 && !(plain&FontStyleBold) && face->IsStyleAvailable(plain|FontStyleBold);
+    const int style=bold ? plain|FontStyleBold : plain;
+    const float scale=std::min(dpi/96.f,height/100.f);
+    const float pad=std::max(10.f*scale,float(gS.borderEnable ? gS.borderPx : 0)+3.f);
+    StringFormat format(StringFormat::GenericTypographic());
+    format.SetFormatFlags(StringFormatFlagsNoWrap|StringFormatFlagsNoClip);
+    Font dateFont(face,13.f*scale,plain,UnitPixel);
+    RectF label{};
+    g.MeasureString(date,-1,&dateFont,PointF(),&format,&label);
+    if (label.Width>0 && width>2*pad) {
+        const float factor=std::min(1.f,(width-2*pad)/label.Width);
+        Font fitted(face,13.f*scale*factor,plain,UnitPixel);
+        g.DrawString(date,-1,&fitted,PointF(pad,height*.17f-label.Height*factor*.5f),&format,&ink);
+    }
+
+    // Adjust the same typeface's outlines between its regular and bold cuts.
+    // Font families without a bold cut use a wider stroke for the last two steps.
+    constexpr float strokes[]={-.025f,-.0125f,0,.020f,0,.027f};
+    static_assert(_countof(strokes)==_countof(WidgetSettings::weights));
+    const float em=height*.55f;
+    const float stroke=em*(weight>=4 && !bold ? .04f+.02f*(weight-4) : strokes[weight]);
+    GraphicsPath glyphs(FillModeWinding);
+    glyphs.AddString(time,-1,face,style,em,PointF(),&format);
+    RectF box{};
+    glyphs.GetBounds(&box);
+    if (box.Width<=0 || box.Height<=0 || width<=2*pad) return;
+    const float fit=std::min({1.f,(width-2*pad)/(box.Width+std::abs(stroke)),
+                              height*.52f/(box.Height+std::abs(stroke))});
+    // Reduce a single coverage mask so thin outlines stay smooth over translucent panels.
+    const int samples=dpi>144 ? 2 : 4;
+    Bitmap layer(width*samples,height*samples,PixelFormat32bppPARGB);
+    {
+        Graphics mask(&layer);
+        mask.Clear(Color(0,0,0,0));
+        mask.SetCompositingMode(CompositingModeSourceCopy);
+        mask.SetSmoothingMode(SmoothingModeNone);
+        mask.ScaleTransform(float(samples),float(samples));
+        mask.TranslateTransform(pad+std::abs(stroke)*.5f,height*.59f);
+        mask.ScaleTransform(fit,fit);
+        mask.TranslateTransform(-box.X,-box.Y-box.Height*.5f);
+        mask.FillPath(&ink,&glyphs);
+        if (stroke!=0) {
+            Pen edge(Color(stroke<0 ? 0 : alpha,GetRValue(text),GetGValue(text),GetBValue(text)),std::abs(stroke));
+            edge.SetLineJoin(LineJoinRound);
+            mask.DrawPath(&edge,&glyphs);
+        }
+    }
+    const auto state=g.Save();
+    g.SetInterpolationMode(InterpolationModeHighQualityBicubic);
+    g.SetPixelOffsetMode(PixelOffsetModeHalf);
+    g.DrawImage(&layer,Rect(0,0,width,height),0,0,width*samples,height*samples,UnitPixel);
+    g.Restore(state);
+}
+
+LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp)
+{
+    const HWND owner=GetWindow(h,GW_OWNER);
+    switch (msg) {
+    case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
+    case WM_RBUTTONUP:
+    case WM_CONTEXTMENU: ShowContextMenu(owner); return 0;
+    case WM_LBUTTONDBLCLK: PostMessageW(owner,WM_COMMAND,IDM_TRAY_SHOW_SETTINGS,0); return 0;
+    case WM_CLOSE: PostMessageW(owner,WM_COMMAND,IDM_CLOCK_OFF,0); return 0;
+    }
+    return DefWindowProcW(h,msg,wp,lp);
+}
+
+HWND create(HWND owner)
+{
+    WNDCLASSW c{};
+    c.hInstance=GetModuleHandleW(nullptr);
+    c.lpszClassName=L"MONCLOCK";
+    c.style=CS_DBLCLKS;
+    c.lpfnWndProc=proc;
+    c.hCursor=LoadCursorW(nullptr,IDC_ARROW);
+    if (!RegisterClassW(&c) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS) return nullptr;
+    return CreateWindowExW(WS_EX_LAYERED|WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,c.lpszClassName,L"Clock",
+        WS_POPUP,0,0,0,0,owner,nullptr,c.hInstance,nullptr);
+}
+
+bool paint(HWND window,const RECT& target,int dpi,const SYSTEMTIME& local)
+{
+    SIZE size{target.right-target.left,target.bottom-target.top};
+    POINT dest{target.left,target.top},origin{};
+    BLENDFUNCTION blend{AC_SRC_OVER,0,255,AC_SRC_ALPHA};
+    BITMAPINFO info{};
+    info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth=size.cx;
+    info.bmiHeader.biHeight=-size.cy;
+    info.bmiHeader.biPlanes=1;
+    info.bmiHeader.biBitCount=32;
+    void* bits{};
+    HDC dc=CreateCompatibleDC(nullptr);
+    if (!dc) return false;
+    HBITMAP image=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&bits,nullptr,0);
+    bool ok=false;
+    if (image && bits) {
+        {
+            Gdiplus::Bitmap buffer(size.cx,size.cy,4*size.cx,PixelFormat32bppPARGB,static_cast<BYTE*>(bits));
+            Gdiplus::Graphics graphics(&buffer);
+            draw(graphics,size.cx,size.cy,dpi,local);
+        }
+        auto previous=SelectObject(dc,image);
+        if (previous && previous!=HGDI_ERROR) {
+            ok=UpdateLayeredWindow(window,nullptr,&dest,&size,dc,&origin,0,&blend,ULW_ALPHA)!=FALSE;
+            SelectObject(dc,previous);
+        }
+    }
+    if (image) DeleteObject(image);
+    DeleteDC(dc);
+    return ok;
+}
+
+// Reuse the widget timer. Rebuild the clock surface only on a minute or style change.
+void sync(bool force=false)
+{
+    if (!gGui || !gGui->hwndWidget || closing) return;
+    auto& clock=gGui->hwndClock;
+    const HWND owner=gGui->hwndWidget;
+    if (hidden || !gS.showClock || !IsWindowVisible(owner)) {
+        if (clock && IsWindowVisible(clock)) ShowWindow(clock,SW_HIDE);
+        return;
+    }
+    RECT rect{};
+    if (!GetWindowRect(owner,&rect)) return;
+    SYSTEMTIME now{};
+    GetLocalTime(&now);
+    const int dpi=WidgetDpi();
+    const auto& colors=Palette::active;
+    auto stamp=std::make_tuple(now.wYear,now.wMonth,now.wDay,now.wHour,now.wMinute,dpi,
+        colors.panel,colors.text,colors.border,Palette::opacity(),gS.textAlphaPct,gS.borderEnable,
+        gS.borderPx,gS.cornerRadiusPx,WidgetSettings::t.high,gS.clockPosition,gS.clockWeight,gS.topmost);
+    static decltype(stamp) last{};
+    static RECT anchor{},previous{};
+    static LOGFONTW previousFont{};
+    const bool refresh=force || !clock || !IsWindowVisible(clock) || last!=stamp ||
+        previousFont.lfItalic!=gS.fontMain.lfItalic ||
+        wcscmp(previousFont.lfFaceName,gS.fontMain.lfFaceName)!=0;
+    if (!refresh && EqualRect(&anchor,&rect)) return;
+    MONITORINFO screen{};
+    screen.cbSize=sizeof(screen);
+    if (!GetMonitorInfoW(MonitorFromWindow(owner,MONITOR_DEFAULTTONEAREST),&screen)) return;
+    const RECT target=bounds(rect,screen.rcWork,dpi,gS.clockPosition);
+    if (IsRectEmpty(&target)) {
+        if (clock && IsWindowVisible(clock)) ShowWindow(clock,SW_HIDE);
+        return;
+    }
+    if (!clock) clock=create(owner);
+    if (!clock) return;
+    if (refresh || target.right-target.left!=previous.right-previous.left ||
+        target.bottom-target.top!=previous.bottom-previous.top) {
+        if (!paint(clock,target,dpi,now)) return;
+        if (!IsWindowVisible(clock)) ShowWindow(clock,SW_SHOWNOACTIVATE);
+    } else if (!EqualRect(&target,&previous)) {
+        if (!SetWindowPos(clock,nullptr,target.left,target.top,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE)) return;
+    }
+    last=stamp;
+    previousFont=gS.fontMain;
+    anchor=rect;
+    previous=target;
+}
+} // namespace ClockWidget
+
 // Coalesce display changes during exclusive fullscreen transitions.
 namespace {
 constexpr UINT_PTR positionTimer=2;
@@ -738,6 +958,7 @@ void ApplyWidgetRect(HWND hwnd, const POINT* manual=nullptr, HMONITOR draggedTo=
     }
     placing=false;
     ApplyWidgetRegion(hwnd);
+    ClockWidget::sync(true);
     if (gGui) WidgetSettings::requestWallpaper(gGui->hwndSettings);
 }
 } // namespace
@@ -775,7 +996,11 @@ static LRESULT CALLBACK WidgetProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
         schedulePlacement(hwnd);
         MetricsReset();
         return 0;
+    case WM_TIMECHANGE:
+        ClockWidget::sync(true);
+        return 0;
     case WM_SETTINGCHANGE:
+        ClockWidget::sync(true);
         if (wParam==SPI_SETWORKAREA) schedulePlacement(hwnd);
         break;
     case WM_WTSSESSION_CHANGE:
@@ -863,6 +1088,7 @@ static LRESULT CALLBACK WidgetProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
             Gaming::Tick(hwnd,gSnap,fresh);
             Update::Tick(hwnd,Gaming::Blocked());
             if (!hidden && fresh) GuiRequestRedraw();
+            else if (!hidden) ClockWidget::sync();
         }
         return 0;
     case WM_QUERYENDSESSION:
@@ -926,6 +1152,17 @@ static LRESULT CALLBACK WidgetProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
                 SaveSettings();
             }
             return 0;
+        case IDM_CLOCK_OFF:
+        case IDM_CLOCK_ABOVE:
+        case IDM_CLOCK_BELOW:
+            gS.showClock=LOWORD(wParam)!=IDM_CLOCK_OFF;
+            if (gS.showClock)
+                gS.clockPosition=LOWORD(wParam)==IDM_CLOCK_BELOW ? ClockPosition::Below : ClockPosition::Above;
+            ClockWidget::sync(true);
+            if (gGui && gGui->hwndSettings)
+                RedrawWindow(gGui->hwndSettings,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);
+            SaveSettings();
+            return 0;
         case IDM_TRAY_CHECK_UPDATES:
             Update::Request(hwnd,Gaming::Blocked());
             return 0;
@@ -938,6 +1175,7 @@ static LRESULT CALLBACK WidgetProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
                 hidden = !hidden;
                 ShowWindow(hwnd,hidden ? SW_HIDE : SW_SHOWNOACTIVATE);
                 if (!hidden) GuiRequestRedraw();
+                else ClockWidget::sync();
             }
             return 0;
         case IDM_TRAY_EXIT:
@@ -954,6 +1192,7 @@ static LRESULT CALLBACK WidgetProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
 
     case WM_SIZE:
     case WM_MOVE:
+        if (dragging) ClockWidget::sync();
         // A move initiated by the OS must not overwrite the saved anchor.
         if (!dragging && !placing && gGui && gGui->hwndWidget && !IsIconic(hwnd))
             schedulePlacement(hwnd,false);
@@ -1060,6 +1299,7 @@ bool GuiInit(HINSTANCE hInst, GuiState& io)
 
 void GuiShutdown(GuiState& io)
 {
+    if (io.hwndClock) { DestroyWindow(io.hwndClock); io.hwndClock=nullptr; }
     if (io.hwndSettings) { DestroyWindow(io.hwndSettings); io.hwndSettings = nullptr; }
     if (io.hwndWidget) { DestroyWindow(io.hwndWidget);   io.hwndWidget = nullptr; }
 
@@ -1081,4 +1321,5 @@ void GuiRequestRedraw()
         ApplyWidgetRect(gGui->hwndWidget);
     ApplyWidgetRegion(gGui->hwndWidget);
     if (!hidden) RenderWidget(gGui->hwndWidget);
+    ClockWidget::sync();
 }

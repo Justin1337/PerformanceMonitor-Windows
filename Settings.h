@@ -42,9 +42,17 @@ static_assert(_countof(checks)==kMetricCount && _countof(charts)==kMetricCount &
               _countof(bits)==kMetricCount && _countof(metrics)==kMetricCount);
 constexpr int metricRow=52;
 constexpr int styles[]={IDC_BTN_BGCOL,IDC_BTN_TEXTCOL,IDC_BTN_GRAPHCOL,warnColor,IDC_BTN_FONT_MAIN,IDC_BTN_FONT_GRAPH};
-constexpr int sliders[]={IDC_SLD_BG_ALPHA,IDC_SLD_TEXT_ALPHA,IDC_SLD_GRAPH_ALPHA,IDC_SLD_RADIUS};
-constexpr int options[]={IDC_CHK_TOPMOST,IDC_CHK_DRAGMOVE,IDM_AUTO_SIZE,IDM_GAME_BUTTON,IDC_BTN_AUTOSTART};
-constexpr const wchar_t* behaviors[]={L"Always on top",L"Drag to move",L"Fit widget to content",L"Show Gaming button",L"Start with Windows"};
+constexpr int clockWeight=5129;
+constexpr int sliders[]={IDC_SLD_BG_ALPHA,IDC_SLD_TEXT_ALPHA,IDC_SLD_GRAPH_ALPHA,IDC_SLD_RADIUS,clockWeight};
+constexpr const wchar_t* sliderLabels[]={L"Background opacity",L"Text opacity",L"Graph opacity",L"Corner radius",L"Time weight"};
+constexpr const wchar_t* weights[]={L"Light",L"Semilight",L"Regular",L"Semibold",L"Bold",L"Black"};
+static_assert(_countof(sliders)==_countof(sliderLabels));
+constexpr int showClock=5128,behaviorRow=40,clockRow=4,weightHeight=34;
+constexpr int behaviorY(int i) { return 187+i*behaviorRow+(i>clockRow ? weightHeight : 0); }
+constexpr int options[]={IDC_CHK_TOPMOST,IDC_CHK_DRAGMOVE,IDM_AUTO_SIZE,IDM_GAME_BUTTON,showClock,IDC_BTN_AUTOSTART};
+constexpr const wchar_t* behaviors[]={L"Always on top",L"Drag to move",L"Fit widget to content",L"Show Gaming button",L"Show clock",L"Start with Windows"};
+constexpr int optionCount=int(_countof(options));
+static_assert(optionCount==_countof(behaviors) && options[clockRow]==showClock);
 
 inline COLORREF visibleColor(int id) {
     auto c=Palette::get(gS.palette,t.dark);
@@ -72,6 +80,7 @@ inline int& value(int id) {
     switch(id) {
     case IDC_SLD_BG_ALPHA: return Palette::opacity();
     case IDC_SLD_TEXT_ALPHA: return gS.textAlphaPct;
+    case clockWeight: return gS.clockWeight;
     case IDC_SLD_GRAPH_ALPHA: return gS.graphAlphaPct;
     default: return gS.cornerRadiusPx;
     }
@@ -91,6 +100,9 @@ inline bool checked(int id) {
     case IDC_CHK_DRAGMOVE: return gS.dragMoveEnable;
     case IDM_AUTO_SIZE: return gS.autoSize;
     case IDM_GAME_BUTTON: return gS.showGamingBtn!=0;
+    case showClock: return gS.showClock;
+    case IDM_CLOCK_ABOVE: return gS.clockPosition==ClockPosition::Above;
+    case IDM_CLOCK_BELOW: return gS.clockPosition==ClockPosition::Below;
     case IDC_BTN_AUTOSTART: return startEnabled;
     default: return false;
     }
@@ -120,9 +132,12 @@ inline void layout(HWND h) {
     t.move(h,resetButtons,292,177,130,36,page==pageStyle);
     t.move(h,IDC_BTN_FONT_MAIN,38,415,183,36,page==pageStyle);
     t.move(h,IDC_BTN_FONT_GRAPH,235,415,183,36,page==pageStyle);
-    t.move(h,IDC_RAD_VERT,38,137,183,34,page==pageWindow);
-    t.move(h,IDC_RAD_HORZ,235,137,183,34,page==pageWindow);
-    for(int i=0;i<5;++i) t.move(h,options[i],351,204+i*51,64,40,page==pageWindow);
+    t.move(h,IDC_RAD_VERT,38,133,183,34,page==pageWindow);
+    t.move(h,IDC_RAD_HORZ,235,133,183,34,page==pageWindow);
+    for(int i=0;i<optionCount;++i) t.move(h,options[i],351,behaviorY(i),64,40,page==pageWindow);
+    t.move(h,IDM_CLOCK_ABOVE,178,behaviorY(clockRow)+5,78,30,page==pageWindow);
+    t.move(h,IDM_CLOCK_BELOW,262,behaviorY(clockRow)+5,78,30,page==pageWindow);
+    t.move(h,clockWeight,178,behaviorY(clockRow)+behaviorRow,162,26,page==pageWindow);
     t.move(h,IDC_BTN_HIDE,328,474,106,34);
     RedrawWindow(h,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);
 }
@@ -215,20 +230,23 @@ inline void paint(HWND h,HDC dc) {
         card(107,119);
         label(L"Colors",38,110,310,23,t.small,t.dim);
         card(238,144);
-        const wchar_t* names[]={L"Background opacity",L"Text opacity",L"Graph opacity",L"Corner radius"};
-        for(int i=0;i<4;++i) label(names[i],38,243+34*i,158,34,t.body,t.fg);
+        for(int i=0;i<4;++i) label(sliderLabels[i],38,243+34*i,158,34,t.body,t.fg);
         card(394,69);
         label(L"Value font",39,394,170,21,t.small,t.dim);
     } else {
-        card(107,78);
-        label(L"Layout",38,111,312,24,t.small,t.dim);
-        card(198,256);
-        for(int i=0;i<5;++i) {
-            if(i) line(198+i*51);
-            if(i==4 && startupFolder) {
-                label(behaviors[i],40,406,285,22,t.body,t.fg);
-                label(L"Managed in the Windows Startup folder",40,427,300,18,t.small,t.dim);
-            } else label(behaviors[i],40,199+i*51,290,50,t.body,t.fg);
+        card(107,69);
+        label(L"Layout",38,109,312,22,t.small,t.dim);
+        card(behaviorY(0),behaviorY(optionCount)-behaviorY(0));
+        const int weightY=behaviorY(clockRow)+behaviorRow;
+        label(L"Time weight",40,weightY,130,26,t.small,t.dim);
+        label(weights[gS.clockWeight],346,weightY,74,26,t.small,t.dim,DT_CENTER);
+        for(int i=0;i<optionCount;++i) {
+            const int y=behaviorY(i);
+            if(i) line(y);
+            if(options[i]==IDC_BTN_AUTOSTART && startupFolder) {
+                label(behaviors[i],40,y+1,285,20,t.body,t.fg);
+                label(L"Managed in the Windows Startup folder",40,y+20,300,18,t.small,t.dim);
+            } else label(behaviors[i],40,y,i==clockRow?136:290,behaviorRow,t.body,t.fg);
         }
     }
     if(page==pageThemes) {
@@ -341,6 +359,9 @@ inline void draw(const DRAWITEMSTRUCT& d) {
         }
         r.left+=t.px(size+10);
         text(dc,compact?t.small:t.body,label,r,compact?t.dim:t.fg);
+    } else if(id==IDM_CLOCK_ABOVE || id==IDM_CLOCK_BELOW) {
+        drawButton(d,t,checked(id),t.surface);
+        return;
     } else if(id==IDC_RAD_VERT || id==IDC_RAD_HORZ) {
         drawButton(d,t,(id==IDC_RAD_VERT)==(gS.layout==LayoutMode::Vertical),t.surface);
         return;
@@ -411,12 +432,12 @@ inline void create(HWND h) {
     button(h,buttonSwatch,L"Buttons");
     button(h,gamingSwatch,L"Gaming");
     button(h,resetButtons,L"Reset buttons");
-    const wchar_t* labels[]={L"Background opacity",L"Text opacity",L"Graph opacity",L"Corner radius"};
-    for(int i=0;i<4;++i) {
+    for(int i=0;i<int(_countof(sliders));++i) {
         int id=sliders[i];
-        HWND child=CreateWindowExW(0,TRACKBAR_CLASSW,labels[i],WS_CHILD|WS_TABSTOP|TBS_NOTICKS,
+        HWND child=CreateWindowExW(0,TRACKBAR_CLASSW,sliderLabels[i],WS_CHILD|WS_TABSTOP|TBS_NOTICKS,
             0,0,180,28,h,(HMENU)(INT_PTR)id,GetModuleHandleW(nullptr),nullptr);
-        SendMessageW(child,TBM_SETRANGE,FALSE,MAKELONG(0,id==IDC_SLD_RADIUS?60:100));
+        const int limit=id==clockWeight ? int(_countof(weights))-1 : id==IDC_SLD_RADIUS ? 60 : 100;
+        SendMessageW(child,TBM_SETRANGE,FALSE,MAKELONG(0,limit));
         SendMessageW(child,TBM_SETPOS,FALSE,value(id));
         SetWindowSubclass(child,sliderProc,id,0);
     }
@@ -424,7 +445,13 @@ inline void create(HWND h) {
     SetWindowSubclass(button(h,matchValueFont,L"Same font with graphs"),toggleProc,matchValueFont,0);
     button(h,styles[5],labelsByStyle[5]);
     button(h,IDC_RAD_VERT,L"Vertical");button(h,IDC_RAD_HORZ,L"Horizontal");
-    for(int i=0;i<5;++i) button(h,options[i],behaviors[i]);
+    for(int i=0;i<optionCount;++i) {
+        if(i==clockRow) {
+            SetWindowSubclass(button(h,IDM_CLOCK_ABOVE,L"Above"),toggleProc,IDM_CLOCK_ABOVE,0);
+            SetWindowSubclass(button(h,IDM_CLOCK_BELOW,L"Below"),toggleProc,IDM_CLOCK_BELOW,0);
+        }
+        button(h,options[i],behaviors[i]);
+    }
     for(int id:checks) SetWindowSubclass(GetDlgItem(h,id),toggleProc,id,0);
     for(int id:charts) SetWindowSubclass(GetDlgItem(h,id),toggleProc,id,0);
     for(int id:options) SetWindowSubclass(GetDlgItem(h,id),toggleProc,id,0);
@@ -501,6 +528,11 @@ inline void command(HWND h,int id) {
     if(id==IDC_CHK_DRAGMOVE) gS.dragMoveEnable=!gS.dragMoveEnable;
     if(id==IDM_AUTO_SIZE) gS.autoSize=!gS.autoSize;
     if(id==IDM_GAME_BUTTON) gS.showGamingBtn=!gS.showGamingBtn;
+    if(id==showClock) gS.showClock=!gS.showClock;
+    if(id==IDM_CLOCK_ABOVE || id==IDM_CLOCK_BELOW) {
+        gS.clockPosition=id==IDM_CLOCK_ABOVE ? ClockPosition::Above : ClockPosition::Below;
+        gS.showClock=true;
+    }
     if(id==IDC_CHK_TOPMOST)
         SetWindowPos(GetWindow(h,GW_OWNER),gS.topmost?HWND_TOPMOST:HWND_NOTOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);
     GuiRequestRedraw();
@@ -536,6 +568,10 @@ inline LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp) {
             if(std::find(std::begin(sliders),std::end(sliders),id)!=std::end(sliders)) {
                 value(id)=int(SendMessageW((HWND)lp,TBM_GETPOS,0,0));
                 InvalidateRect((HWND)lp,nullptr,FALSE);
+                if(id==clockWeight) {
+                    const auto label=t.box(346,behaviorY(clockRow)+behaviorRow,74,26);
+                    InvalidateRect(h,&label,FALSE);
+                }
                 GuiRequestRedraw();
             }
         }

@@ -56,6 +56,9 @@ struct Settings
     // Active changes belong to the current session only.
 
     LayoutMode layout = LayoutMode::Vertical;
+    bool showClock = false;
+    int clockWeight = 0;
+    ClockPosition clockPosition = ClockPosition::Above;
 
     void SetDefaultFonts();
 };
