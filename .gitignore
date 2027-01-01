@@ -32,4 +32,7 @@
 *.pem
 *.sig
 *.bak
+*.lm-backup*
+*.lm-journal
+*.lm-next
 *.tmp

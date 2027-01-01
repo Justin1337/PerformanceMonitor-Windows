@@ -1,46 +1,157 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
-    <ClInclude Include="Legacy.h" />
-    <ClInclude Include="UpdateKey.h" />
-    <ClInclude Include="Profiles.h" />
-    <ClInclude Include="PlanOperation.h" />
-    <ClInclude Include="Session.h" />
-    <ClInclude Include="Update.h" />
-    <ClInclude Include="Version.h" />
-    <ClInclude Include="Config.h" />
-    <ClInclude Include="Enums.h" />
-    <ClInclude Include="Gaming.h" />
-    <ClInclude Include="Gui.h" />
-    <ClInclude Include="WidgetPlacement.h" />
-    <ClInclude Include="Diagnosis.h" />
-    <ClInclude Include="Modern.h" />
-    <ClInclude Include="DesktopColor.h" />
-    <ClInclude Include="Palette.h" />
-    <ClInclude Include="GamePicker.h" />
-    <ClInclude Include="Settings.h" />
-    <ClInclude Include="Includes.h" />
-    <ClInclude Include="Metrics.h" />
-    <ClInclude Include="Monitoring.h" />
-    <ClInclude Include="Resource.h" />
-    <ClInclude Include="SteamDetect.h" />
-    <ClInclude Include="SystemProfile.h" />
-    <ClInclude Include="Tools.h" />
-    <ClCompile Include="Legacy.cpp" />
-    <ClCompile Include="Profiles.cpp" />
-    <ClCompile Include="PlanOperation.cpp" />
-    <ClCompile Include="Session.cpp" />
-    <ClCompile Include="Update.cpp" />
-    <ClCompile Include="Config.cpp" />
-    <ClCompile Include="Gaming.cpp" />
-    <ClCompile Include="Gui.cpp" />
-    <ClCompile Include="Metrics.cpp" />
-    <ClCompile Include="Monitoring.cpp" />
-    <ClCompile Include="SteamDetect.cpp" />
-    <ClCompile Include="SystemProfile.cpp" />
-    <ClCompile Include="Tools.cpp" />
-    <ResourceCompile Include="Monitoring.rc" />
-    <Image Include="Monitoring.ico" />
-    <Image Include="small.ico" />
+    <Filter Include="Application">
+      <UniqueIdentifier>{3C38F327-0C55-5900-B8D8-41FB025D86F8}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Interface">
+      <UniqueIdentifier>{80590D56-F228-58A6-9B8B-57F8CA1DCD14}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Metrics">
+      <UniqueIdentifier>{11230DC0-75D0-5C8A-8871-FE6EA8F9BFE8}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Games">
+      <UniqueIdentifier>{1C572465-37C3-587F-9D5F-F948374F273B}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Session recovery">
+      <UniqueIdentifier>{705909F0-7E0E-53AA-8ABC-C3D2122DE5DE}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Updates">
+      <UniqueIdentifier>{8C023A4C-763B-5A61-98D4-1CAC8612590F}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Resources">
+      <UniqueIdentifier>{0D6E0C86-C8F8-5A58-A57C-C8468F94C6E7}</UniqueIdentifier>
+    </Filter>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="Config.cpp">
+      <Filter>Application</Filter>
+    </ClCompile>
+    <ClCompile Include="Gaming.cpp">
+      <Filter>Games</Filter>
+    </ClCompile>
+    <ClCompile Include="Gui.cpp">
+      <Filter>Interface</Filter>
+    </ClCompile>
+    <ClCompile Include="Legacy.cpp">
+      <Filter>Session recovery</Filter>
+    </ClCompile>
+    <ClCompile Include="Metrics.cpp">
+      <Filter>Metrics</Filter>
+    </ClCompile>
+    <ClCompile Include="Monitoring.cpp">
+      <Filter>Application</Filter>
+    </ClCompile>
+    <ClCompile Include="PlanOperation.cpp">
+      <Filter>Session recovery</Filter>
+    </ClCompile>
+    <ClCompile Include="Profiles.cpp">
+      <Filter>Games</Filter>
+    </ClCompile>
+    <ClCompile Include="Session.cpp">
+      <Filter>Session recovery</Filter>
+    </ClCompile>
+    <ClCompile Include="SteamDetect.cpp">
+      <Filter>Games</Filter>
+    </ClCompile>
+    <ClCompile Include="SystemProfile.cpp">
+      <Filter>Metrics</Filter>
+    </ClCompile>
+    <ClCompile Include="Tools.cpp">
+      <Filter>Application</Filter>
+    </ClCompile>
+    <ClCompile Include="Update.cpp">
+      <Filter>Updates</Filter>
+    </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="Config.h">
+      <Filter>Application</Filter>
+    </ClInclude>
+    <ClInclude Include="DesktopColor.h">
+      <Filter>Interface</Filter>
+    </ClInclude>
+    <ClInclude Include="Diagnosis.h">
+      <Filter>Metrics</Filter>
+    </ClInclude>
+    <ClInclude Include="Enums.h">
+      <Filter>Application</Filter>
+    </ClInclude>
+    <ClInclude Include="GamePicker.h">
+      <Filter>Games</Filter>
+    </ClInclude>
+    <ClInclude Include="Gaming.h">
+      <Filter>Games</Filter>
+    </ClInclude>
+    <ClInclude Include="Gui.h">
+      <Filter>Interface</Filter>
+    </ClInclude>
+    <ClInclude Include="Includes.h">
+      <Filter>Application</Filter>
+    </ClInclude>
+    <ClInclude Include="Legacy.h">
+      <Filter>Session recovery</Filter>
+    </ClInclude>
+    <ClInclude Include="Metrics.h">
+      <Filter>Metrics</Filter>
+    </ClInclude>
+    <ClInclude Include="Modern.h">
+      <Filter>Interface</Filter>
+    </ClInclude>
+    <ClInclude Include="Monitoring.h">
+      <Filter>Application</Filter>
+    </ClInclude>
+    <ClInclude Include="Palette.h">
+      <Filter>Interface</Filter>
+    </ClInclude>
+    <ClInclude Include="PlanOperation.h">
+      <Filter>Session recovery</Filter>
+    </ClInclude>
+    <ClInclude Include="Profiles.h">
+      <Filter>Games</Filter>
+    </ClInclude>
+    <ClInclude Include="Resource.h">
+      <Filter>Resources</Filter>
+    </ClInclude>
+    <ClInclude Include="Session.h">
+      <Filter>Session recovery</Filter>
+    </ClInclude>
+    <ClInclude Include="Settings.h">
+      <Filter>Interface</Filter>
+    </ClInclude>
+    <ClInclude Include="SteamDetect.h">
+      <Filter>Games</Filter>
+    </ClInclude>
+    <ClInclude Include="SystemProfile.h">
+      <Filter>Metrics</Filter>
+    </ClInclude>
+    <ClInclude Include="Tools.h">
+      <Filter>Application</Filter>
+    </ClInclude>
+    <ClInclude Include="Update.h">
+      <Filter>Updates</Filter>
+    </ClInclude>
+    <ClInclude Include="UpdateKey.h">
+      <Filter>Updates</Filter>
+    </ClInclude>
+    <ClInclude Include="Version.h">
+      <Filter>Application</Filter>
+    </ClInclude>
+    <ClInclude Include="WidgetPlacement.h">
+      <Filter>Interface</Filter>
+    </ClInclude>
+  </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="Monitoring.rc">
+      <Filter>Resources</Filter>
+    </ResourceCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <Image Include="Monitoring.ico">
+      <Filter>Resources</Filter>
+    </Image>
+    <Image Include="small.ico">
+      <Filter>Resources</Filter>
+    </Image>
   </ItemGroup>
 </Project>

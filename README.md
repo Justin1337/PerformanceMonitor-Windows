@@ -37,7 +37,7 @@ With **Horizontal** layout, each graph sits below its reading. With **Vertical**
 
 Turn on **Show clock** in **Settings → Behavior**. Choose **Above** or **Below** there or right-click either panel and open **Clock**. The clock follows the widget and uses its colors, opacity, corners and **Value font** family and italic setting. It shows the local time in 24-hour format and the date in your Windows regional format.
 
-- **Time size** scales the digits from 40% to 120%. It starts at 85%. Select 100% for the size used in 1.3.6. The clock panel automatically gets shorter or taller as you move the slider. Its width and date stay the same. Wide digits are fitted to the available space.
+- **Time size** scales the digits from 40% to 120%. It starts at 85%. The clock panel automatically gets shorter or taller as you move the slider. Its width and date stay the same. Wide digits are fitted to the available space.
 - **Time weight** ranges from Light to Black. Changing the weight leaves the panel height unchanged. Neither slider affects the metric text.
 
 Near a screen edge, the metrics panel moves just far enough to keep the clock on the selected side. As the clock shrinks, the metrics panel moves back toward its saved position. Choose **Clock → Off** to restore the saved widget position. The clock starts off and remembers your chosen side when hidden. If both panels cannot fit even with a shorter clock, only the metrics panel is shown until space becomes available.
@@ -69,7 +69,7 @@ Click the widget's **Gaming** button the first time you enable Auto. To edit you
 | Selected games | Only the games you check. A new game stays off until you select it. |
 | All games | Recognized games, including new installations. Uncheck any game to exclude it. |
 
-The picker reads local Steam, Epic Games, GOG and Ubisoft Connect installation records. Search by game or launcher, then click a row or press Space to toggle it. You can change the suggested executable if a game ships with several versions. **Browse** adds an unlisted game. Selecting games leaves them closed.
+The picker reads local Steam, Epic Games, GOG and Ubisoft Connect installation records. Search by game or launcher, then click a row or press Space to toggle it. You can change the suggested executable if a game ships with several versions. **Browse** adds an unlisted game. Selecting games leaves them closed. In **All games**, if an executable override disappears after a game update, the widget uses the current launcher suggestion. An excluded installation stays excluded until you select it again. **Selected games** only uses the files you picked.
 
 **Gaming · On** means Auto is waiting for a game. The widget checks the full executable path and Windows session. In **All games** mode, an unrecognized foreground program can trigger a background library refresh at most once per minute.
 
@@ -122,7 +122,7 @@ Each command rebuilds the solution and verifies the output's product information
 
 ### Maintainer packaging
 
-After verifying both Release builds, run `.\scripts\Package.ps1 -Tag v1.3.8 -SigningThumbprint $thumbprint` with the tag matching `Version.h`. The signing certificate must be in the current user's Windows certificate store and match the public key in `UpdateKey.h`. The script packages the existing binaries with a signed manifest for each architecture under `artifacts\<tag>`. Publish all six files together as a stable release.
+After verifying both Release builds, set `$tag` to the version in `Version.h` prefixed with `v` and run `.\scripts\Package.ps1 -Tag $tag -SigningThumbprint $thumbprint`. The signing certificate must be in the current user's Windows certificate store and match the public key in `UpdateKey.h`. The script packages the existing binaries with a signed manifest for each architecture under `artifacts\<tag>`. Publish all six files together as a stable release.
 
 ## License
 
