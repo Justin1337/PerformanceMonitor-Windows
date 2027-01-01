@@ -24,7 +24,7 @@ Drag the widget to the desired display. It remembers its location relative to th
 
 Turn on **CPU temperature** in **Settings → Metrics**. The widget queries Windows directly for a CPU sensor or a thermal zone explicitly named for the processor. A firmware zone can differ from the CPU package or individual core temperatures. When several matching sensors use the same source, the widget displays the warmest reading.
 
-A dash means Windows has no usable reading. Some PCs expose only unnamed motherboard zones or sensor descriptions without live values. The widget skips those entries and retries automatically. It does not install a driver or service or require a separate monitoring app.
+A dash means Windows has no usable reading. Some PCs expose only unnamed motherboard zones or sensor descriptions without live values. The widget skips those entries and retries automatically. It runs without a separate monitoring app and installs no drivers or services.
 
 GPU temperature requires a matching NVIDIA device and NVML in the Windows system directory.
 
@@ -47,7 +47,9 @@ Turning Auto off, leaving the game or ending the session restores the previous p
 
 ## Updates and local data
 
-Choose **Check for updates** from the right-click menu. The widget contacts this project's public GitHub Releases API. It checks the release manifest signature, executable checksum, product, version and architecture before offering **Install**. Update checks wait during active gaming sessions.
+Choose **Check for updates** from the right-click menu. The widget contacts this project's public GitHub Releases API. It checks the release manifest signature, executable checksum, product, version and architecture before offering **Install**.
+
+**Check scheduled** means the widget is tracking a running game or waiting for session recovery. Leave the update window open to resume automatically when the game exits and recovery finishes. Choosing **Cancel** or closing the window clears the pending check.
 
 If Windows protects the installation folder, open **Releases**, exit the widget and replace the executable manually, keeping the existing filename. The `.manifest.txt` and `.sig` files are for the updater. The signature covers the release manifest and is separate from Windows Authenticode.
 
