@@ -542,7 +542,7 @@ void worker()
     finished = true;
 }
 
-// The helper must be a byte-identical copy next to the running installation.
+// Writable installations use a byte-identical helper next to the running installation.
 // A versioned name avoids overwriting an older helper.
 constexpr wchar_t suffix[] = L".lm-update-" LM_VERSION_W L".exe";
 Str lockName(const Str& path)
@@ -595,19 +595,77 @@ void inform(const Str& message)
 {
     MessageBoxW(nullptr, message.c_str(), L"Update", MB_OK | MB_ICONWARNING);
 }
+// Privileged updates are restricted to the running image under Program Files.
+// Neither a destination path nor a command to run crosses the UAC boundary.
+bool protectedInstall(const Str& path)
+{
+    for (const auto* folder : {&FOLDERID_ProgramFiles, &FOLDERID_ProgramFilesX86, &FOLDERID_ProgramFilesX64}) {
+        PWSTR root{};
+        if (FAILED(SHGetKnownFolderPath(*folder, KF_FLAG_DONT_VERIFY, nullptr, &root))) continue;
+        const Str prefix = Str(root) + L"\\";
+        CoTaskMemFree(root);
+        if (!_wcsnicmp(path.c_str(), prefix.c_str(), prefix.size())) return true;
+    }
+    return false;
+}
+
+bool elevated()
+{
+    HANDLE raw{};
+    require(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw) != FALSE, L"Cannot check update permissions.");
+    Handle token(raw);
+    TOKEN_ELEVATION level{};
+    DWORD size{};
+    require(GetTokenInformation(raw, TokenElevation, &level, sizeof level, &size) != FALSE,
+        L"Cannot check update permissions.");
+    return level.TokenIsElevated != 0;
+}
+
+// ShellExecuteEx cannot pass the widget's inherited handles through UAC.
+// Each update has a fresh session-local channel containing only event signals.
+struct Signals {
+    enum Index { Staged, Consent, Launch, Started, Exited, Count };
+    Handle events[Count];
+    HANDLE operator[](Index i) const { return events[i].get(); }
+    Signals(const Str& id, bool create)
+    {
+        const Str error = L"Could not connect the update processes.";
+        require(id.size()==24 && id.find_first_not_of(L"0123456789abcdef")==Str::npos, error);
+        for (int i=0; i<Count; ++i) {
+            const Str name=L"Local\\PerformanceMonitor.Install."+id+L"."+std::to_wstring(i);
+            if (create) {
+                HANDLE h=CreateEventW(nullptr,FALSE,FALSE,name.c_str());
+                const auto code=GetLastError();
+                events[i].reset(h);
+                require(h && code!=ERROR_ALREADY_EXISTS,error);
+            } else {
+                const DWORD access = i==Staged || i==Launch ? EVENT_MODIFY_STATE : SYNCHRONIZE;
+                events[i].reset(OpenEventW(access,FALSE,name.c_str()));
+                require(bool(events[i]),error);
+            }
+        }
+    }
+};
+
 void prepare()
 {
     Str target = image(), helper = target + suffix;
     auto own = readFile(target);
     validatePE(target, own, Tag);
-    if (GetFileAttributesW(helper.c_str()) == INVALID_FILE_ATTRIBUTES) writeNew(helper, own);
-    auto trusted = openRead(helper);
-    require(read(trusted.get()) == own, L"A different update helper already exists. Check it before retrying.");
+    const bool privileged=protectedInstall(target);
+    require(!privileged || !elevated(), L"Restart the widget as a standard user before installing.");
+    Handle trusted;
+    if (!privileged) {
+        if (GetFileAttributesW(helper.c_str()) == INVALID_FILE_ATTRIBUTES) writeNew(helper, own);
+        trusted = openRead(helper);
+        require(read(trusted.get()) == own, L"A different update helper already exists. Check it before retrying.");
+    }
     Handle parent(OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, TRUE, GetCurrentProcessId()));
     require(bool(parent), L"Windows could not identify the running app.");
     ready = event();
     proceed = event();
-    child = launch(helper, L"--updater " + number(parent.get()) + L" " + number(ready.get()) + L" " +
+    const Str mode = privileged ? L"--update-relay " : L"--updater ";
+    child = launch(privileged ? target : helper, mode + number(parent.get()) + L" " + number(ready.get()) + L" " +
         number(proceed.get()) + L" " + offered, {parent.get(), ready.get(), proceed.get()});
 }
 
@@ -628,64 +686,181 @@ bool restart(const Str& target)
         throw;
     }
 }
-int helper(HANDLE parent, HANDLE staged, HANDLE consent, const Str& tag)
+// The original user starts both the new widget and any restored version.
+// Only the installed executable can request the privileged file exchange.
+int relay(HANDLE parent, HANDLE staged, HANDLE consent, const Str& tag)
+{
+    const Str target=image();
+    require(!elevated() && protectedInstall(target) && parse(tag)>parse(Tag), L"Invalid install request.");
+    wchar_t current[MAX_PATH]{};
+    DWORD size=MAX_PATH;
+    require(QueryFullProcessImageNameW(parent,0,current,&size) && target==current &&
+        WaitForSingleObject(parent,0)==WAIT_TIMEOUT, L"The widget is no longer available.");
+    validatePE(target,readFile(target),Tag);
+    // Give the restarted standard-user widget access to the install lock.
+    Handle gate(CreateEventW(nullptr,TRUE,FALSE,lockName(target).c_str()));
+    require(gate && GetLastError()!=ERROR_ALREADY_EXISTS,L"Another update is in progress.");
+    const auto id=randomName();
+    Signals channel(id,true);
+    const auto args=L"--update-admin "+std::to_wstring(GetProcessId(parent))+L" "+id+L" "+tag;
+    const auto dir=target.substr(0,target.rfind(L'\\'));
+    SHELLEXECUTEINFOW info{};
+    info.cbSize=sizeof info;
+    info.fMask=SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
+    info.lpVerb=L"runas";
+    info.lpFile=target.c_str();
+    info.lpParameters=args.c_str();
+    info.lpDirectory=dir.c_str();
+    info.nShow=SW_HIDE;
+    const auto com=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
+    const BOOL started=ShellExecuteExW(&info);
+    const auto error=GetLastError();
+    if (SUCCEEDED(com)) CoUninitialize();
+    if (!started) return error==ERROR_CANCELLED ? ERROR_CANCELLED : ERROR_ACCESS_DENIED;
+    Handle installer(info.hProcess);
+    require(bool(installer),L"Windows did not start the installer.");
+    HANDLE wait[]={installer.get(),channel[Signals::Staged]};
+    auto state=WaitForMultipleObjects(2,wait,FALSE,60000);
+    if (state==WAIT_OBJECT_0+1) {
+        require(SetEvent(staged)!=FALSE,L"Cannot notify the widget.");
+        HANDLE approval[]={installer.get(),consent,parent};
+        state=WaitForMultipleObjects(3,approval,FALSE,30000);
+        if (state==WAIT_OBJECT_0+1) {
+            require(SetEvent(channel[Signals::Consent])!=FALSE,L"Installation was interrupted.");
+            wait[1]=channel[Signals::Launch];
+            // One launch for the new version, one more only for a verified rollback.
+            for (int attempts=0; attempts<2; ++attempts) {
+                state=WaitForMultipleObjects(2,wait,FALSE,90000);
+                if (state!=WAIT_OBJECT_0+1) break;
+                require(WaitForSingleObject(parent,0)==WAIT_OBJECT_0,L"The widget is still running.");
+                const bool ok=restart(target);
+                require(SetEvent(channel[ok ? Signals::Started : Signals::Exited])!=FALSE,L"Cannot confirm startup.");
+                if (ok || attempts==1) return ok ? ERROR_SUCCESS : ERROR_APP_INIT_FAILURE;
+            }
+        }
+    }
+    DWORD code{};
+    return state==WAIT_OBJECT_0 && GetExitCodeProcess(installer.get(),&code) ? int(code) : ERROR_CANCELLED;
+}
+
+Handle widgetProcess(const Str& pid)
+{
+    const DWORD value=wcstoul(pid.c_str(),nullptr,10);
+    const Str error=L"Run the update with the same Windows account.";
+    require(value && std::to_wstring(value)==pid,error);
+    Handle parent(OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,FALSE,value));
+    DWORD a{},b{};
+    require(parent && ProcessIdToSessionId(value,&a) && ProcessIdToSessionId(GetCurrentProcessId(),&b) &&
+        a==b,error);
+    auto user=[&](HANDLE process) {
+        HANDLE raw{};
+        require(OpenProcessToken(process,TOKEN_QUERY,&raw)!=FALSE,error);
+        Handle token(raw);
+        Bytes data(sizeof(TOKEN_USER)+SECURITY_MAX_SID_SIZE);
+        DWORD bytes{};
+        require(GetTokenInformation(raw,TokenUser,data.data(),DWORD(data.size()),&bytes)!=FALSE,error);
+        return data;
+    };
+    auto owner=user(parent.get()),self=user(GetCurrentProcess());
+    require(EqualSid(reinterpret_cast<TOKEN_USER*>(owner.data())->User.Sid,
+        reinterpret_cast<TOKEN_USER*>(self.data())->User.Sid)!=FALSE,error);
+    return parent;
+}
+
+bool startWidget(const Str& target, const Signals* signals)
+{
+    if (!signals) return restart(target);
+    const auto& channel=*signals;
+    HANDLE result[]={channel[Signals::Started],channel[Signals::Exited]};
+    require(SetEvent(channel[Signals::Launch])!=FALSE,L"Cannot contact the restart helper.");
+    const auto state=WaitForMultipleObjects(2,result,FALSE,45000);
+    require(state==WAIT_OBJECT_0 || state==WAIT_OBJECT_0+1,
+        L"Startup was not confirmed. Check the widget and the backup before retrying.");
+    return state==WAIT_OBJECT_0;
+}
+
+int helper(HANDLE parent, HANDLE staged, HANDLE consent, const Str& tag, const Signals* signals=nullptr)
 {
     Str path = image();
-    require(path.size() > wcslen(suffix) && path.substr(path.size() - wcslen(suffix)) == suffix,
-        L"Unrecognized update helper.");
-    Str target = path.substr(0, path.size() - wcslen(suffix));
+    if (signals) {
+        require(elevated() && protectedInstall(path), L"Invalid administrator update request.");
+    } else {
+        require(path.size() > wcslen(suffix) && path.substr(path.size() - wcslen(suffix)) == suffix,
+            L"Unrecognized update helper.");
+    }
+    const Str target = signals ? path : path.substr(0, path.size() - wcslen(suffix));
     wchar_t name[MAX_PATH]{};
     DWORD n = MAX_PATH;
     require(QueryFullProcessImageNameW(parent, 0, name, &n) && target == name &&
         WaitForSingleObject(parent, 0) == WAIT_TIMEOUT && parse(tag) > parse(Tag), L"Invalid update request.");
-    Handle gate(CreateEventW(nullptr, TRUE, FALSE, lockName(target).c_str()));
-    require(gate && GetLastError() != ERROR_ALREADY_EXISTS, L"Another update is in progress.");
-    Str backup = target + L".lm-backup", journal = target + L".lm-journal", next = target + L".lm-next";
+    const auto key=lockName(target);
+    Handle gate(signals ? OpenEventW(SYNCHRONIZE,FALSE,key.c_str()) :
+        CreateEventW(nullptr,TRUE,FALSE,key.c_str()));
+    require(gate && (signals || GetLastError()!=ERROR_ALREADY_EXISTS),L"Another update is in progress.");
+    // The old image remains mapped by the privileged installer during replacement.
+    const Str backup = target + (signals ? L".lm-backup-" LM_VERSION_W : L".lm-backup");
+    const Str journal = target + L".lm-journal", next = target + L".lm-next";
     require(GetFileAttributesW(backup.c_str()) == INVALID_FILE_ATTRIBUTES &&
         GetFileAttributesW(journal.c_str()) == INVALID_FILE_ATTRIBUTES, L"Resolve the previous update before installing another.");
     auto original = readFile(target);
+    validatePE(target,original,Tag);
     require(original == readFile(path), L"The update helper does not match this app.");
     Str cache = cacheRoot() + fileName(tag);
     auto body = readFile(cache);
     Str expected = verify(readFile(cache + L".manifest.txt", 4096), readFile(cache + L".sig", 4096),
         tag, DWORD(body.size()));
     require(hex(sha(body)) == expected, L"The package changed after verification.");
-    writeNew(next, body);
+    // Reuse a leftover stage only if it matches the freshly verified package.
+    // Unknown files remain untouched. Preserve recovery data after journaling.
+    struct Stage {
+        const Str& file;
+        bool owned{};
+        ~Stage() { if (owned) DeleteFileW(file.c_str()); }
+    } stage{next};
+    if (GetFileAttributesW(next.c_str())==INVALID_FILE_ATTRIBUTES) {
+        writeNew(next, body);
+        stage.owned=true;
+    }
     auto nextLock = openRead(next);
+    require(read(nextLock.get())==body,L"Another update file is already staged.");
+    stage.owned=true;
     validatePE(next, body, tag);
     require(SetEvent(staged) != FALSE, L"The update handoff was interrupted.");
+    // The widget may exit before the relay forwards its approval.
     HANDLE pair[] = {consent, parent};
-    if (WaitForMultipleObjects(2, pair, FALSE, 30000) != WAIT_OBJECT_0 ||
-        WaitForSingleObject(parent, 30000) != WAIT_OBJECT_0) {
-        nextLock.reset();
-        DeleteFileW(next.c_str());
+    const auto approval=signals ? WaitForSingleObject(consent,35000) :
+        WaitForMultipleObjects(2,pair,FALSE,30000);
+    if (approval!=WAIT_OBJECT_0 || WaitForSingleObject(parent,30000)!=WAIT_OBJECT_0)
         return ERROR_CANCELLED;
-    }
     try {
         DWORD code{};
         require(GetExitCodeProcess(parent, &code) && !code, L"The widget did not close normally.");
         auto line = winrt::to_string(L"LM1\n" + hex(sha(original)) + L"\n" + expected + L"\n" + tag + L"\n");
         writeNew(journal, Bytes(line.begin(), line.end()));
-        require(readFile(target) == original && read(nextLock.get()) == body &&
+        stage.owned=false;
+        LARGE_INTEGER start{};
+        require(SetFilePointerEx(nextLock.get(),start,nullptr,FILE_BEGIN) &&
+            readFile(target) == original && read(nextLock.get()) == body &&
             GetFileAttributesW(backup.c_str()) == INVALID_FILE_ATTRIBUTES, L"The installation files changed.");
         nextLock.reset();
         require(ReplaceFileW(target.c_str(), next.c_str(), backup.c_str(), 0, nullptr, nullptr) != FALSE,
             L"Windows blocked the update. Check your installation folder and backup.");
         auto installed = openRead(target);
         require(read(installed.get()) == body && readFile(backup) == original, L"Could not verify the installed version.");
-        if (!restart(target)) {
+        if (!startWidget(target,signals)) {
             installed.reset();
             require(readFile(backup) == original && readFile(target) == body &&
-                ReplaceFileW(target.c_str(), backup.c_str(), nullptr, 0, nullptr, nullptr),
+                (signals ? MoveFileExW(backup.c_str(),target.c_str(),MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) :
+                           ReplaceFileW(target.c_str(), backup.c_str(), nullptr, 0, nullptr, nullptr)),
                 L"Windows blocked recovery. Check the backup before restoring it.");
             auto restored = openRead(target);
             require(read(restored.get()) == original, L"Could not verify the restored version.");
-            require(restart(target), L"Previous version restored. Launch it manually.");
+            require(startWidget(target,signals), L"Previous version restored. Launch it manually.");
             DeleteFileW(journal.c_str());
             inform(L"The new version could not start. The previous version has been restored.");
             return ERROR_RETRY;
         }
-        if (readFile(backup) == original && DeleteFileW(backup.c_str())) DeleteFileW(journal.c_str());
+        if (readFile(backup) == original && (signals || DeleteFileW(backup.c_str()))) DeleteFileW(journal.c_str());
         return 0;
     } catch (const Problem& p) {
         inform(p.text + L"\nBackup (if available)  " + backup + L"\nRecovery log  " + journal);
@@ -786,10 +961,10 @@ int scaleOf(HWND h)
     return n > 0 ? n : 96;
 }
 
-bool linkVisible() { return ui.data.phase == Phase::Missing || ui.data.phase == Phase::Unconfigured ||
-    ui.data.phase == Phase::Manual; }
+bool linkVisible() { return ui.data.phase == Phase::Missing || ui.data.phase == Phase::Unconfigured; }
+bool installVisible() { return ui.data.phase==Phase::Available || ui.data.phase==Phase::Manual; }
 bool notesVisible() { return !ui.data.notes.empty() && (ui.data.phase == Phase::Available || ui.data.phase == Phase::Unconfigured); }
-bool primaryVisible() { return ui.data.phase == Phase::Available || linkVisible(); }
+bool primaryVisible() { return installVisible() || linkVisible(); }
 bool progressVisible() { return ui.data.phase == Phase::Downloading; }
 
 void arrange(bool nearOwner, const RECT* suggested = nullptr)
@@ -851,7 +1026,7 @@ void arrange(bool nearOwner, const RECT* suggested = nullptr)
     const int right = ui.width-margin;
     const int button = px(98);
     const int yButton = ui.footerY+px(16);
-    place(installBtn,right-button,yButton,button,px(34),ui.data.phase==Phase::Available);
+    place(installBtn,right-button,yButton,button,px(34),installVisible());
     place(ui.releases,right-button,yButton,button,px(34),linkVisible());
     place(closeBtn,right-button-(primaryVisible()?button+px(8):0),yButton,button,px(34));
     place(ui.notes,margin+px(12),base+px(35),ui.width-2*margin-px(24),(std::max)(1,extra-px(64)),extra>=px(88));
@@ -1034,7 +1209,7 @@ void refresh(bool blocked, bool opening = false)
     case Phase::Queued: ui.headline=L"Check scheduled"; break;
     case Phase::Missing: ui.headline=L"Release unavailable"; break;
     case Phase::Unconfigured: ui.headline=L"Installation unavailable"; break;
-    case Phase::Manual: ui.headline=L"Manual installation"; break;
+    case Phase::Manual: ui.headline=L"Installation paused"; break;
     case Phase::Failed: ui.headline=L"Update unavailable"; break;
     case Phase::CheckingPackage: ui.headline=L"Checking the package"; break;
     case Phase::Starting: ui.headline=L"Preparing to restart"; break;
@@ -1050,14 +1225,14 @@ void refresh(bool blocked, bool opening = false)
     case Phase::Available:
         ui.headline=L"Ready to install";
         ui.detail=blocked ? L"Finish your session before installing." :
-            L"Signature verified. The widget will restart after installation.";
+            L"Signature verified. Approve any Windows prompt to install and restart.";
         break;
     }
     if (working) SetTimer(dialog,1,160,nullptr); else KillTimer(dialog,1);
     SetWindowTextW(ui.title,ui.headline.c_str());
     SetWindowTextW(textBox,ui.detail.c_str());
     SetWindowTextW(closeBtn,working?L"Cancel":ui.data.phase==Phase::Available?L"Later":L"Close");
-    EnableWindow(installBtn,canInstall && ui.data.phase==Phase::Available);
+    EnableWindow(installBtn,canInstall && installVisible());
     if (notesVisible()) {
         // Display remote release notes as plain text only.
         Str lines;
@@ -1077,7 +1252,7 @@ LRESULT CALLBACK Window(HWND hwnd, UINT msg, WPARAM w, LPARAM l)
     case WM_COMMAND: {
         const auto control=reinterpret_cast<HWND>(l);
         if (HIWORD(w)!=BN_CLICKED) break;
-        if (LOWORD(w)==1 && control==installBtn && ui.canInstall && ui.data.phase==Phase::Available) {
+        if (LOWORD(w)==1 && control==installBtn && ui.canInstall && installVisible()) {
             approved=true;
             EnableWindow(installBtn,FALSE);
             return 0;
@@ -1165,6 +1340,7 @@ bool show(HWND widget)
     c.hInstance=GetModuleHandleW(nullptr);
     c.hCursor=LoadCursorW(nullptr,MAKEINTRESOURCEW(32512));
     c.lpszClassName=L"LMUpdate";
+    c.hIcon=reinterpret_cast<HICON>(GetClassLongPtrW(widget,GCLP_HICON));
     c.lpfnWndProc=Window;
     if (!RegisterClassW(&c) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS) return false;
     RECT r{};
@@ -1199,6 +1375,18 @@ bool show(HWND widget)
 int Dispatch(int argc, wchar_t** argv)
 {
     try {
+        if (argc > 1 && !wcscmp(argv[1], L"--update-relay")) {
+            if (argc != 6) return ERROR_INVALID_PARAMETER;
+            return relay(inherited(argv[2]),inherited(argv[3]),inherited(argv[4]),argv[5]);
+        }
+        if (argc > 1 && !wcscmp(argv[1], L"--update-admin")) {
+            if (argc != 5 || !elevated() || !protectedInstall(image())) return ERROR_ACCESS_DENIED;
+            Handle parent;
+            try { parent=widgetProcess(argv[2]); }
+            catch (const Problem&) { return ERROR_ACCESS_DENIED; }
+            Signals channel(argv[3],false);
+            return helper(parent.get(),channel[Signals::Staged],channel[Signals::Consent],argv[4],&channel);
+        }
         if (argc > 1 && !wcscmp(argv[1], L"--updater")) {
             if (argc != 6) return ERROR_INVALID_PARAMETER;
             return helper(inherited(argv[2]), inherited(argv[3]), inherited(argv[4]), argv[5]);
@@ -1252,9 +1440,13 @@ void Tick(HWND widget, bool blocked)
     if (installing) {
         if (blocked) cancel = true;
         if (WaitForSingleObject(child.get(), 0) != WAIT_TIMEOUT) {
+            DWORD code{};
+            GetExitCodeProcess(child.get(),&code);
             child.reset();
             installing = false;
-            report(L"Check write access or install the signed release manually.", Phase::Manual);
+            report(code==ERROR_CANCELLED ? L"Installation canceled. Choose Install to try again." :
+                code==ERROR_ACCESS_DENIED ? L"Approve the Windows prompt with the same account to install." :
+                L"Could not prepare the update. Check the package and installation folder, then retry.", Phase::Manual);
         } else if (!cancel && WaitForSingleObject(ready.get(), 0) == WAIT_OBJECT_0) {
             if (SetEvent(proceed.get())) PostMessageW(widget, WM_CLOSE, 0, 0);
             cancel = true;
@@ -1268,8 +1460,8 @@ void Tick(HWND widget, bool blocked)
         approved = false;
         if (!blocked && !offered.empty()) {
             try { cancel = false; prepare(); installing = true; report(L"Checking files before restarting the widget.",Phase::Starting); }
-            catch (const Problem& e) { report(e.text + L" Get the signed release from GitHub.", Phase::Manual); }
-            catch (...) { report(L"The update helper could not start. Install the signed release manually.", Phase::Manual); }
+            catch (const Problem& e) { report(e.text, Phase::Manual); }
+            catch (...) { report(L"The update helper could not start. Check the installation folder and retry.", Phase::Manual); }
         }
     }
     if (pending && !Busy()) {

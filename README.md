@@ -86,7 +86,9 @@ Choose **Check for updates** from the right-click menu. The widget contacts this
 
 **Check scheduled** means the widget is tracking a running game or waiting for session recovery. Leave the update window open to resume automatically when the game exits and recovery finishes. Choosing **Cancel** or closing the window clears the pending check. The widget downloads an available update for verification and waits for you to choose **Install**. Ending a game does not automatically install an update.
 
-If Windows protects the installation folder, open **Releases**, exit the widget and replace the executable manually, keeping the existing filename. The `.manifest.txt` and `.sig` files are for the updater. The signature covers the release manifest and is separate from Windows Authenticode.
+**Install** applies the verified package and restarts the widget. For an installation under Program Files, approve the Windows prompt with the same account. Only the file exchange runs with administrator rights. Canceling the prompt keeps the current widget running. Choose **Install** to try again. A versioned backup remains beside the executable for protected installations.
+
+Older builds that display **Manual installation** require a one-time replacement of the executable. Keep its original name and location. The `.manifest.txt` and `.sig` files are for the updater. The signature covers the release manifest and is separate from Windows Authenticode.
 
 | Location | Contents |
 | --- | --- |
@@ -109,7 +111,7 @@ Each command rebuilds the solution and verifies the output's product information
 
 ### Maintainer packaging
 
-After verifying both Release builds, run `.\scripts\Package.ps1 -Tag v1.3.4 -SigningThumbprint $thumbprint` with the tag matching `Version.h`. The signing certificate must be in the current user's Windows certificate store and match the public key in `UpdateKey.h`. The script packages the existing binaries with a signed manifest for each architecture under `artifacts\<tag>`. Publish all six files together as a stable release.
+After verifying both Release builds, run `.\scripts\Package.ps1 -Tag v1.3.5 -SigningThumbprint $thumbprint` with the tag matching `Version.h`. The signing certificate must be in the current user's Windows certificate store and match the public key in `UpdateKey.h`. The script packages the existing binaries with a signed manifest for each architecture under `artifacts\<tag>`. Publish all six files together as a stable release.
 
 ## License
 

@@ -12,6 +12,7 @@
 
 static UINT taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
 static bool closing = false;
+bool GuiClosing() { return closing; }
 static bool hidden = false;
 static GuiState* gGui = nullptr;
 static MetricsSnapshot gSnap{};
@@ -89,7 +90,8 @@ static void TrayAdd(HWND hwnd)
     if (!gGui || gGui->trayAdded) return;
 
     // Shared resource owned by the module.
-    if (!gGui->trayIcon) gGui->trayIcon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_SMALL));
+    if (!gGui->trayIcon) gGui->trayIcon = static_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr),
+        MAKEINTRESOURCEW(IDI_SMALL), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED));
     if (!gGui->trayIcon) gGui->trayIcon = LoadIconW(nullptr, IDI_APPLICATION);
 
     NOTIFYICONDATAW nid{};
@@ -874,8 +876,9 @@ static LRESULT CALLBACK WidgetProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
             closing = true;
             KillTimer(hwnd, kTimerId);
             Gaming::Stop();
-            PostQuitMessage(0);
         }
+        EndMenu();
+        PostQuitMessage(0);
         return 0;
 
     case WM_TRAYICON:
@@ -999,6 +1002,9 @@ bool GuiInit(HINSTANCE hInst, GuiState& io)
     wc.lpfnWndProc = WidgetProc;
     wc.style = CS_DBLCLKS;
     wc.lpszClassName = kWidgetClass;
+    wc.hIcon = LoadIconW(hInst, MAKEINTRESOURCEW(IDI_MONITORING));
+    wc.hIconSm = static_cast<HICON>(LoadImageW(hInst, MAKEINTRESOURCEW(IDI_SMALL), IMAGE_ICON,
+        GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED));
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     if (!RegisterClassExW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
         return false;
@@ -1009,6 +1015,8 @@ bool GuiInit(HINSTANCE hInst, GuiState& io)
     sc.hInstance = hInst;
     sc.lpfnWndProc = WidgetSettings::proc;
     sc.lpszClassName = kSettingsClass;
+    sc.hIcon = wc.hIcon;
+    sc.hIconSm = wc.hIconSm;
     sc.hbrBackground = GetSysColorBrush(COLOR_BTNFACE);
     sc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     if (!RegisterClassExW(&sc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)

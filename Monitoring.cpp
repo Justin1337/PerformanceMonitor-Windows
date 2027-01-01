@@ -103,14 +103,15 @@ static int Run(HINSTANCE instance, int argc, wchar_t** argv)
                 MessageBoxW(hwnd,(legacy+L"\n"+Session::Status()+L"\n"+Session::Power::Status()).c_str(),
                     L"Review recovery options",MB_ICONWARNING);
             MSG message{};
-            int state;
-            while ((state = GetMessageW(&message,nullptr,0,0)) > 0) {
+            // WM_CLOSE can run inside a popup menu's nested message loop.
+            int state = 0;
+            while (!GuiClosing() && (state = GetMessageW(&message,nullptr,0,0)) > 0) {
                 if (IsWindowVisible(app.gui.hwndSettings) && message.message>=WM_KEYFIRST &&
                     message.message<=WM_KEYLAST && IsDialogMessageW(app.gui.hwndSettings,&message)) continue;
                 TranslateMessage(&message);
                 DispatchMessageW(&message);
             }
-            result = state == -1 ? ERROR_INVALID_DATA : int(message.wParam);
+            result = state == -1 ? ERROR_INVALID_DATA : (GuiClosing() ? 0 : int(message.wParam));
         }
     }
     AppShutdown(app);
