@@ -1,12 +1,11 @@
-// One priority change per gaming session. The guard owns the per-user writer lock.
-// Recovery may take ownership only after the guard exits.
+// Priority and power plan changes have separate guards and recovery journals.
 #include "Session.h"
+#include "PlanOperation.h"
 #include <sddl.h>
 #include <bcrypt.h>
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
-#include <mutex>
 #include <memory>
 #include <thread>
 #include <vector>
@@ -20,6 +19,7 @@ namespace {
 constexpr DWORD readProcess = PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE;
 constexpr DWORD writeProcess = readProcess | PROCESS_SET_INFORMATION;
 constexpr DWORD limitSeconds = 3600;
+using PowerResult = PlanOperation::Result;
 
 struct Handle {
     HANDLE value{};
@@ -266,24 +266,27 @@ bool foreground(DWORD pid) {
     return current == pid;
 }
 
-Result guard(HANDLE (&channel)[Count], DWORD seconds) {
-    HANDLE stop[] = {channel[StopEvent], channel[Widget], channel[Game], channel[Go]};
-    // Keep the long image paths off the thread stack.
-    struct Identities { Identity widget, game, own; };
-    auto ids = std::make_unique<Identities>();
-    auto& widget = ids->widget;
-    auto& game = ids->game;
-    auto& own = ids->own;
-    if (!identity(channel[Widget], widget) || !identity(channel[Game], game) ||
-        !identity(GetCurrentProcess(), own) || wcscmp(own.path, widget.path) ||
-        widget.pid == own.pid || game.pid == widget.pid || game.pid == own.pid) return Unverified;
+bool verified(HANDLE (&channel)[Count], Identity& game) {
+    auto widget = std::make_unique<Identity>();
+    auto own = std::make_unique<Identity>();
+    return identity(channel[Widget], *widget) && identity(channel[Game], game) &&
+        identity(GetCurrentProcess(), *own) && !wcscmp(own->path, widget->path) &&
+        widget->pid != own->pid && game.pid != widget->pid && game.pid != own->pid;
+}
+
+bool handshake(HANDLE (&channel)[Count]) {
+    HANDLE waits[] = {channel[StopEvent], channel[Widget], channel[Game], channel[Go]};
+    return SetEvent(channel[Ready]) && WaitForMultipleObjects(4, waits, FALSE, 10000) == WAIT_OBJECT_0 + 3;
+}
+
+Result guard(HANDLE (&channel)[Count], const Identity& game, DWORD seconds) {
     Writer w(0);
     if (!w.owns) return Blocked;
     if (w.file.empty() || !missing(w.file) || !missing(w.file + L".bak")) return Open;
     // Wait for both parties before opening a writable process handle.
     // The widget can cancel during verification.
-    if (!SetEvent(channel[Ready]) || WaitForMultipleObjects(4, stop, FALSE, 10000) != WAIT_OBJECT_0 + 3)
-        return Cancelled;
+    if (!handshake(channel)) return Cancelled;
+    HANDLE stop[] = {channel[StopEvent], channel[Widget], channel[Game]};
     Handle p(OpenProcess(writeProcess, FALSE, game.pid));
     Identity check{};
     if (!p || !identity(p, check) || !same(game, check)) return Denied;
@@ -372,7 +375,7 @@ bool duplicate(HANDLE from, Handle& to, DWORD access, BOOL inherit) {
         access, inherit, 0);
 }
 
-bool launch(HANDLE game, DWORD seconds,
+bool launch(HANDLE game, bool power, DWORD seconds,
     HANDLE stop, HANDLE ready, HANDLE go, HANDLE confirmed, Handle& child) {
     // Duplicate the widget pseudo-handle into a real inheritable handle.
     Handle inherited[Count];
@@ -385,8 +388,9 @@ bool launch(HANDLE game, DWORD seconds,
     wchar_t exe[2048]{};
     const DWORD n = GetModuleFileNameW(nullptr, exe, _countof(exe));
     if (!n || n >= _countof(exe)) return false;
-    std::wstring args = L"\"" + std::wstring(exe) + L"\" --session-guard " +
-        std::to_wstring(seconds);
+    std::wstring args = L"\"" + std::wstring(exe) + L"\" ";
+    if (power) args += L"--power-guard";
+    else args += L"--session-guard " + std::to_wstring(seconds);
     HANDLE channel[Count]{};
     for (int i = 0; i < Count; ++i) {
         channel[i] = inherited[i];
@@ -405,40 +409,42 @@ bool launch(HANDLE game, DWORD seconds,
     return true;
 }
 
-// Use per-request events so late results cannot reach another session.
+// Separate events, threads and status for each operation. Status strings
+// are literals, so publishing a result never allocates in the worker.
 struct Control {
-    std::mutex lock;
-    std::wstring status{L"Off"};
-    std::atomic<bool> busy{false}, active{false}, pending{false};
+    const bool power;
+    std::atomic<const wchar_t*> status;
+    std::atomic<bool> busy{false}, active{false}, pending{false}, changed{false};
     Handle stop;
     std::thread worker;
-    ~Control() {
-        if (worker.joinable()) { SetEvent(stop); worker.join(); }
-    }
-} control;
 
-void message(const wchar_t* text) {
-    std::lock_guard<std::mutex> guard(control.lock);
-    control.status = text;
-}
+    explicit Control(bool plan) : power(plan), status(plan ? L"" : L"Off") {}
+    void cancel() { if (busy) SetEvent(stop); }
+    void join() {
+        if (worker.joinable()) worker.join();
+        if (stop) stop.close();
+    }
+    ~Control() { cancel(); join(); }
+};
+Control control{false}, powerControl{true};
 
 bool report(Result result) {
     control.pending = result == Open || result == Conflict || result == Invalid || result == Blocked;
     switch (result) {
-    case Nothing: message(L"Off"); break;
-    case Restored: message(L"Off · original priority verified"); break;
-    case Ended: message(L"Off · process exited and the change expired"); break;
-    case Respected: message(L"Monitoring only · existing priority preserved"); break;
-    case NoChange: message(L"No change needed"); break;
-    case Cancelled: message(L"Canceled · no active session"); break;
-    case Unverified: message(L"Monitoring only · could not verify process identity"); break;
-    case Denied: message(L"Monitoring only · access denied"); break;
-    case Invalid: message(L"Recovery pending · the session journal is unreadable or invalid"); break;
-    case Conflict: message(L"Conflict · another priority change was preserved. Check again."); break;
-    case Blocked: message(L"Recovery pending · another session is running or the lock failed"); break;
-    case Open: message(L"Recovery pending · check permissions and the session journal"); break;
-    case Rescue: message(L"Guard exited · original priority verified again"); break;
-    default: message(L"Session failed · no change confirmed"); break;
+    case Nothing: control.status = L"Off"; break;
+    case Restored: control.status = L"Off · original priority verified"; break;
+    case Ended: control.status = L"Off · process exited and the change expired"; break;
+    case Respected: control.status = L"Monitoring only · existing priority preserved"; break;
+    case NoChange: control.status = L"No change needed"; break;
+    case Cancelled: control.status = L"Canceled · no active session"; break;
+    case Unverified: control.status = L"Monitoring only · could not verify process identity"; break;
+    case Denied: control.status = L"Monitoring only · access denied"; break;
+    case Invalid: control.status = L"Recovery pending · the session journal is unreadable or invalid"; break;
+    case Conflict: control.status = L"Conflict · another priority change was preserved. Check again."; break;
+    case Blocked: control.status = L"Recovery pending · another session is running or the lock failed"; break;
+    case Open: control.status = L"Recovery pending · check permissions and the session journal"; break;
+    case Rescue: control.status = L"Guard exited · original priority verified again"; break;
+    default: control.status = L"Session failed · no change confirmed"; break;
     }
     return !control.pending;
 }
@@ -449,59 +455,149 @@ Result recovery() {
     return result == Denied ? Open : result;
 }
 
-Result supervise(HANDLE game, DWORD seconds) {
-    Handle ready(CreateEventW(nullptr, TRUE, FALSE, nullptr));
-    Handle go(CreateEventW(nullptr, TRUE, FALSE, nullptr));
-    Handle confirmed(CreateEventW(nullptr, TRUE, FALSE, nullptr));
-    Handle child;
-    if (!ready || !go || !confirmed || !launch(game, seconds,
-        control.stop, ready, go, confirmed, child)) return Failed;
-    HANDLE waits[] = {child, control.stop, ready};
-    DWORD event = WaitForMultipleObjects(3, waits, FALSE, 15000);
-    if (event == WAIT_OBJECT_0 + 2 && SetEvent(go)) {
-        waits[2] = confirmed;
-        event = WaitForMultipleObjects(3, waits, FALSE, 15000);
-        if (event == WAIT_OBJECT_0 + 2) {
-            control.active = true;
-            message(L"Active · game priority confirmed at Above Normal");
-            event = WaitForMultipleObjects(2, waits, FALSE, seconds * 1000 + 1000);
-        }
+bool reportPower(PowerResult result) {
+    auto& c = powerControl;
+    c.pending = result == PowerResult::Blocked || result == PowerResult::Pending;
+    c.changed = result == PowerResult::Changed;
+    switch (result) {
+    case PowerResult::Restored: c.status = L"Balanced restored"; break;
+    case PowerResult::Unavailable: c.status = L"Ultimate Performance unavailable"; break;
+    case PowerResult::Blocked: c.status = L"Power plan recovery pending · lock unavailable"; break;
+    case PowerResult::Pending: c.status = L"Power plan recovery pending · check permissions and retry"; break;
+    case PowerResult::Changed: c.status = L"Power plan changed externally · selection preserved"; break;
+    case PowerResult::NoChange: c.status = L""; break;
+    case PowerResult::Cancelled: c.status = L"Power plan switch canceled"; break;
+    case PowerResult::OnBattery: c.status = L"Ultimate Performance requires AC power"; break;
+    case PowerResult::StartupRequired: c.status = L"Enable Start with Windows for power plan recovery"; break;
+    default: c.status = L"Power plan switch failed"; break;
     }
-    control.active = false;
-    message(L"Restoring priority…");
-    if (event != WAIT_OBJECT_0) {
-        SetEvent(control.stop);
-        if (WaitForSingleObject(child, 10000) != WAIT_OBJECT_0) return Open;
-    }
-    // Recover only after the child exits and the writer lock is acquired.
-    // An exit code cannot establish that the journal is clear or valid.
-    DWORD code{};
-    const auto status = GetExitCodeProcess(child, &code) && code >= Restored && code <= Blocked
-        ? static_cast<Result>(code) : Failed;
+    return !c.pending;
+}
+
+Result priorityExit(DWORD code) {
+    const auto status = code >= Restored && code <= Blocked ? static_cast<Result>(code) : Failed;
     if (status == Conflict || status == Blocked || status == Invalid) return status;
     const auto rescued = recovery();
     if (rescued == Restored) return Rescue;
     return rescued == Nothing ? status : rescued;
 }
+
+PowerResult recoverPlan() {
+    const auto result = PlanOperation::Recover();
+    return result == PowerResult::Failed ? PowerResult::Pending : result;
+}
+
+PowerResult powerExit(DWORD code) {
+    const auto status = code >= static_cast<DWORD>(PowerResult::Restored) &&
+        code <= static_cast<DWORD>(PowerResult::StartupRequired)
+        ? static_cast<PowerResult>(code) : PowerResult::Failed;
+    if (status == PowerResult::Blocked || status == PowerResult::Pending) return status;
+    // A terminated process can have an ordinary exit code. Check the journal
+    // under the plan lock only after the guard has actually exited.
+    const auto rescued = recoverPlan();
+    return rescued == PowerResult::NoChange ? status : rescued;
+}
+
+void supervise(Control& c, HANDLE game, DWORD seconds) {
+    const bool power = c.power;
+    Handle ready(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+    Handle go(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+    Handle confirmed(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+    Handle child;
+    if (!ready || !go || !confirmed || !launch(game, power, seconds, c.stop, ready, go, confirmed, child)) {
+        if (power) reportPower(PowerResult::Failed);
+        else report(Failed);
+        return;
+    }
+    HANDLE waits[] = {child, c.stop, ready};
+    DWORD event = WaitForMultipleObjects(3, waits, FALSE, 15000);
+    if (event == WAIT_OBJECT_0 + 2 && SetEvent(go)) {
+        waits[2] = confirmed;
+        event = WaitForMultipleObjects(3, waits, FALSE, 15000);
+        if (event == WAIT_OBJECT_0 + 2) {
+            c.status = power ? L"Ultimate Performance active" : L"Active · game priority confirmed at Above Normal";
+            c.active = true;
+            event = WaitForMultipleObjects(2, waits, FALSE, power ? INFINITE : seconds * 1000 + 1000);
+        }
+    }
+    c.active = false;
+    c.status = power ? L"Restoring power plan…" : L"Restoring priority…";
+    if (event != WAIT_OBJECT_0) {
+        SetEvent(c.stop);
+        if (WaitForSingleObject(child, 10000) != WAIT_OBJECT_0) {
+            if (power) reportPower(PowerResult::Pending);
+            else report(Open);
+            return;
+        }
+    }
+    DWORD code{};
+    if (!GetExitCodeProcess(child, &code)) code = 0;
+    if (power) reportPower(powerExit(code));
+    else report(priorityExit(code));
+}
+
+bool start(Control& c, HANDLE game, DWORD seconds) {
+    if (c.busy || c.pending) return false;
+    c.join();
+    c.changed = false;
+    Handle g;
+    c.stop.value = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!c.stop || !duplicate(game, g, readProcess, FALSE)) {
+        if (c.power) c.status = L"Power plan unchanged · could not verify the game process";
+        else report(Unverified);
+        return false;
+    }
+    c.busy = true;
+    try {
+        c.status = c.power ? L"Checking power plan…" : L"Checking the target process…";
+        c.worker = std::thread([&c, gameHandle = std::move(g), seconds] {
+            try { supervise(c, gameHandle, seconds); }
+            catch (...) {
+                SetEvent(c.stop);
+                c.active = false;
+                if (c.power) reportPower(PowerResult::Pending);
+                else report(Open);
+            }
+            c.busy = false;
+        });
+    } catch (...) {
+        c.busy = false;
+        if (c.power) reportPower(PowerResult::Failed);
+        else report(Failed);
+        return false;
+    }
+    return true;
+}
 } // namespace
 
 int Dispatch(int argc, wchar_t** argv) {
-    if (argc < 2 || wcscmp(argv[1], L"--session-guard")) return -1;
+    if (argc < 2) return -1;
+    const bool power = !wcscmp(argv[1], L"--power-guard");
+    if (!power && wcscmp(argv[1], L"--session-guard")) return -1;
+    const int first = power ? 2 : 3;
     uintptr_t seconds{};
-    if (argc != Count + 3 || !number(argv[2], seconds) || !seconds || seconds > limitSeconds)
+    if (argc != Count + first || (!power && (!number(argv[2], seconds) || !seconds || seconds > limitSeconds)))
         return ERROR_INVALID_PARAMETER;
     HANDLE handles[Count]{};
     for (int i = 0; i < Count; ++i) {
         uintptr_t h{};
         DWORD flags{};
-        if (!number(argv[i + 3], h) || !h || h >= UINTPTR_MAX - 16) return ERROR_INVALID_PARAMETER;
+        if (!number(argv[i + first], h) || !h || h >= UINTPTR_MAX - 16) return ERROR_INVALID_PARAMETER;
         handles[i] = reinterpret_cast<HANDLE>(h);
         if (!GetHandleInformation(handles[i], &flags) || !(flags & HANDLE_FLAG_INHERIT))
             return ERROR_INVALID_HANDLE;
         for (int j = 0; j < i; ++j) if (handles[j] == handles[i]) return ERROR_INVALID_PARAMETER;
     }
-    try { return guard(handles, static_cast<DWORD>(seconds)); }
-    catch (...) { return Open; }
+    try {
+        auto game = std::make_unique<Identity>();
+        if (!verified(handles, *game)) return power ? static_cast<int>(PowerResult::Failed) : Unverified;
+        if (!power) return guard(handles, *game, static_cast<DWORD>(seconds));
+        if (!handshake(handles)) return static_cast<int>(PowerResult::Cancelled);
+        return static_cast<int>(PlanOperation::Run(handles[StopEvent], handles[Widget], handles[Game], handles[Confirmed]));
+    } catch (...) {
+        // A failed plan guard asks the supervisor to check for an unfinished change.
+        return power ? static_cast<int>(PowerResult::Failed) : Open;
+    }
 }
 
 bool Identify(HANDLE process, std::wstring& path) {
@@ -515,49 +611,43 @@ bool Identify(HANDLE process, std::wstring& path) {
 bool Busy() { return control.busy; }
 bool Active() { return control.active; }
 bool Pending() { return control.pending; }
-std::wstring Status() {
-    std::lock_guard<std::mutex> guard(control.lock);
-    return control.status;
-}
+std::wstring Status() { return control.status.load(); }
 
 bool Recover() {
     if (Busy()) return false;
-    if (control.worker.joinable()) control.worker.join();
+    control.join();
     try { return report(recovery()); }
     catch (...) { return report(Open); }
 }
 
 bool Start(HANDLE game, DWORD seconds) {
-    if (Busy() || Pending() || !seconds || seconds > limitSeconds) return false;
-    if (control.worker.joinable()) control.worker.join();
-    if (control.stop) control.stop.close();
-    Handle g;
-    control.stop.value = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    if (!control.stop || !duplicate(game, g, readProcess, FALSE)) {
-        report(Unverified);
-        return false;
-    }
-    control.busy = true;
-    try {
-        message(L"Checking the target process…");
-        control.worker = std::thread([gameHandle = std::move(g), seconds] {
-            try { report(supervise(gameHandle, seconds)); }
-            catch (...) { SetEvent(control.stop); control.active = false; report(Open); }
-            control.busy = false;
-        });
-    } catch (...) {
-        control.busy = false;
-        report(Failed);
-        return false;
-    }
-    return true;
+    return seconds && seconds <= limitSeconds && start(control, game, seconds);
 }
 
-void Stop() { if (Busy()) SetEvent(control.stop); }
+void Stop() { control.cancel(); }
+
+namespace Power {
+bool Busy() { return powerControl.busy; }
+bool Active() { return powerControl.active; }
+bool Pending() { return powerControl.pending; }
+bool Changed() { return powerControl.changed; }
+std::wstring Status() { return powerControl.status.load(); }
+
+bool Recover() {
+    if (Busy()) return false;
+    powerControl.join();
+    try { return reportPower(recoverPlan()); }
+    catch (...) { return reportPower(PowerResult::Pending); }
+}
+
+bool Start(HANDLE game) { return start(powerControl, game, 0); }
+void Stop() { powerControl.cancel(); }
+} // namespace Power
 
 void Shutdown() {
     Stop();
-    if (control.worker.joinable()) control.worker.join();
-    if (control.stop) control.stop.close();
+    Power::Stop();
+    control.join();
+    powerControl.join();
 }
 } // namespace Session

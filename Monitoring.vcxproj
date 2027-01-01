@@ -125,6 +125,7 @@
     <ClInclude Include="Legacy.h" />
     <ClInclude Include="UpdateKey.h" />
     <ClInclude Include="Profiles.h" />
+    <ClInclude Include="PlanOperation.h" />
     <ClInclude Include="Session.h" />
     <ClInclude Include="Update.h" />
     <ClInclude Include="Version.h" />
@@ -151,6 +152,7 @@
   <ItemGroup>
     <ClCompile Include="Legacy.cpp" />
     <ClCompile Include="Profiles.cpp" />
+    <ClCompile Include="PlanOperation.cpp" />
     <ClCompile Include="Session.cpp" />
     <ClCompile Include="Update.cpp" />
     <ClCompile Include="Config.cpp" />

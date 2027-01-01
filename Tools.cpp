@@ -1,4 +1,7 @@
 #include "Tools.h"
+#include <shlobj.h>
+#pragma comment(lib,"ole32.lib")
+#pragma comment(lib,"uuid.lib")
 
 #pragma comment(lib, "dwmapi.lib")
 #pragma comment(lib, "shell32.lib")
@@ -88,6 +91,27 @@ static RunEntry InspectRun()
 
 bool IsAutostartEnabled() { return InspectRun() == RunEntry::Own; }
 
+bool StartupLinkMatches() {
+    wchar_t folder[MAX_PATH]{};
+    if(FAILED(SHGetFolderPathW(nullptr,CSIDL_STARTUP,nullptr,SHGFP_TYPE_CURRENT,folder))) return false;
+    const auto path=std::wstring(folder)+L"\\Monitoring.exe.lnk";
+    if(GetFileAttributesW(path.c_str())==INVALID_FILE_ATTRIBUTES) return false;
+    HRESULT init=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
+    IShellLinkW* link{}; bool matches=false;
+    if(SUCCEEDED(CoCreateInstance(CLSID_ShellLink,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&link)))) {
+        IPersistFile* file{};
+        if(SUCCEEDED(link->QueryInterface(IID_PPV_ARGS(&file)))) {
+            wchar_t target[MAX_PATH]{},args[512]{};
+            matches=SUCCEEDED(file->Load(path.c_str(),STGM_READ)) &&
+                SUCCEEDED(link->GetPath(target,MAX_PATH,nullptr,SLGP_RAWPATH)) &&
+                SUCCEEDED(link->GetArguments(args,512)) && !*args && !_wcsicmp(target,GetExePath().c_str());
+            file->Release();
+        }
+        link->Release();
+    }
+    if(SUCCEEDED(init)) CoUninitialize();
+    return matches;
+}
 bool SetAutostartEnabled(bool enable)
 {
     // Complete this local registry operation before returning to the menu.

@@ -18,6 +18,7 @@ bool PickFontDialog(HWND owner, LOGFONTW& ioLf);
 
 // Launch at sign-in (HKCU Run)
 bool IsAutostartEnabled();
+bool StartupLinkMatches();
 bool SetAutostartEnabled(bool enable);
 
 bool IsOwnRunCommand(const std::wstring& cmd);

@@ -4,6 +4,12 @@ A small native Windows widget for CPU, memory, GPU, disk, network and temperatur
 
 [Download the latest release](https://github.com/Justin1337/PerformanceMonitor-Windows/releases/latest)
 
+![Horizontal widget with CPU, memory and GPU history in the light Iris palette](docs/images/widget-light.png)
+
+![Vertical widget showing CPU, RAM, GPU, disk, network and GPU temperature in the dark Ocean palette](docs/images/widget-dark.png)
+
+*The examples use sample readings. Actual sensor availability depends on your hardware.*
+
 ## Get started
 
 1. Download the `win-x64.exe` asset for 64-bit Windows or `win-x86.exe` for 32-bit Windows. The executable runs without an installer.
@@ -16,6 +22,10 @@ A small native Windows widget for CPU, memory, GPU, disk, network and temperatur
 | Themes | Select System, Light or Dark and preview the widget palettes. |
 | Appearance | Adjust colors, opacity, corners and fonts for values with or without graphs. |
 | Behavior | Choose the layout, automatic sizing, dragging, always-on-top, Gaming button and Windows startup. |
+
+| Metrics | Themes |
+| :---: | :---: |
+| <img src="docs/images/metrics.png" alt="Metric and graph selection in Settings" width="370"> | <img src="docs/images/themes.png" alt="Light and dark modes, palette previews and Green graphs" width="370"> |
 
 With **Horizontal** layout, each graph sits below its reading. With **Vertical** layout it sits alongside it. Switching off a graph leaves the reading visible. Only the selected graphs are drawn. A single dot marks the first sample, and gaps indicate missing readings.
 
@@ -54,9 +64,21 @@ Click the widget's **Gaming** button the first time you enable Auto. To edit you
 
 The picker reads local Steam, Epic Games, GOG and Ubisoft Connect installation records. Search by game or launcher, then click a row or press Space to toggle it. You can change the suggested executable if a game ships with several versions. **Browse** adds an unlisted game. Selecting games leaves them closed.
 
-Auto follows the eligible game in the foreground by its full executable path. When you switch games, it restores the previous game's priority and starts a fresh measurement window. In **All games** mode, an unrecognized foreground program can trigger a background library refresh at most once per minute.
+**Gaming · On** means Auto is waiting for a game. The widget checks the full executable path and Windows session. In **All games** mode, an unrecognized foreground program can trigger a background library refresh at most once per minute.
 
-After about 30 seconds of usable samples, Auto can temporarily raise the game from Normal to Above Normal priority. This requires sustained CPU contention on AC power and a confirmed match between the game and its graphics adapter. A second instance, missing readings or a GPU bottleneck can prevent activation. Auto preserves the Windows power plan. Results depend on the workload.
+### Automatic power plan
+
+To opt in, enable **Settings → Behavior → Start with Windows**, then right-click the widget and check **Gaming mode → Ultimate Performance**. Turn on Auto. The existing startup entry allows recovery at the next sign-in if both the widget and its recovery process stop unexpectedly.
+
+- On AC power, the widget switches to the existing Windows **Ultimate Performance** plan when a selected game starts. It also detects a game already running when you enable Auto. Switching to another window keeps the plan active.
+- Ending the game, turning off Auto, clearing **Ultimate Performance**, exiting the widget or unplugging AC power returns Windows to **Balanced**. A plan you select manually during play takes precedence. Closing one of two running games may briefly restore Balanced while the widget detects the remaining game.
+- The widget requires a local console session, the Balanced plan and one identifiable Ultimate Performance plan. It recognizes the built-in ID and copies named **Ultimate Performance** or **Ultimative Leistung**. It never creates or deletes plans. Check the Gaming menu for status and **Retry recovery** if a change remains unresolved.
+
+### Adaptive game priority
+
+Auto measures the eligible game in the foreground. When you switch games, it restores the previous game's priority and starts a fresh measurement window.
+
+After about 30 seconds of usable samples, Auto can temporarily raise the game from Normal to Above Normal priority. This requires sustained CPU contention on AC power and a confirmed match between the game and its graphics adapter. A second instance, missing readings or a GPU bottleneck can prevent activation. This check runs independently of the power plan option. Results depend on the workload.
 
 Turning Auto off, leaving the game or ending the session restores the previous priority. A recovery helper tracks changes in case the widget closes unexpectedly.
 
@@ -71,7 +93,7 @@ If Windows protects the installation folder, open **Releases**, exit the widget 
 | Location | Contents |
 | --- | --- |
 | `%APPDATA%\MonitoringWidget` | Widget settings, selected games, exclusions and Auto preference |
-| `%LOCALAPPDATA%\MonitoringWidget` | Priority recovery data |
+| `%LOCALAPPDATA%\MonitoringWidget` | Priority and power plan recovery data |
 | `%LOCALAPPDATA%\MonitoringWidget-Update-<architecture>` | Downloaded update files |
 
 Game discovery and sensor sampling run locally. Update requests do not include the list of games or sensor readings.
@@ -89,7 +111,7 @@ Each command rebuilds the solution and verifies the output's product information
 
 ### Maintainer packaging
 
-After verifying both Release builds, run `.\scripts\Package.ps1 -Tag v1.3.1 -SigningThumbprint $thumbprint` with the tag matching `Version.h`. The signing certificate must be in the current user's Windows certificate store and match the public key in `UpdateKey.h`. The script packages the existing binaries with a signed manifest for each architecture under `artifacts\<tag>`. Publish all six files together as a stable release.
+After verifying both Release builds, run `.\scripts\Package.ps1 -Tag v1.3.2 -SigningThumbprint $thumbprint` with the tag matching `Version.h`. The signing certificate must be in the current user's Windows certificate store and match the public key in `UpdateKey.h`. The script packages the existing binaries with a signed manifest for each architecture under `artifacts\<tag>`. Publish all six files together as a stable release.
 
 ## License
 

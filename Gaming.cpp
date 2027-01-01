@@ -14,6 +14,9 @@
 #include <cwctype>
 #include <fstream>
 #include <future>
+#include <tlhelp32.h>
+#include <set>
+#include <string_view>
 
 namespace Gaming {
 namespace {
@@ -24,7 +27,7 @@ Process game(nullptr,CloseHandle);
 HWND owner{};
 HWINEVENTHOOK hook{};
 wstring selected, info, lastLoad;
-bool enabled{}, suspended{}, ambiguous{}, started{}, ending{};
+bool enabled{}, useUltimate{}, suspended{}, ambiguous{}, started{}, ending{};
 ULONGLONG since{}, lost{}, nextCheck{}, nextIdentityCheck{}, observedAt{}, unsuitableSince{};
 SystemProfile machine;
 Diagnosis::Window recent;
@@ -92,7 +95,7 @@ bool localGame(const wstring& path)
         path.find_first_of(L"\r\n\"")==wstring::npos && !protectedImage(path);
 }
 
-// Only full paths can enter the foreground matcher. An exclusion applies to
+// Only full paths can enter either matcher. An exclusion applies to
 // the whole installation, even if a launcher starts suggesting a different EXE.
 Paths resolveGames(const GamePicker::Preferences& prefs)
 {
@@ -120,8 +123,109 @@ Paths resolveGames(const GamePicker::Preferences& prefs)
     return result;
 }
 
+// Power follows the lifetime of an eligible process, independently of focus,
+// sensor coverage and the foreground priority controller. Keep a real handle
+// throughout the request so PID reuse cannot extend the session.
+namespace Power = Session::Power;
+struct PlanWatcher {
+    struct ByName {
+        using is_transparent=void;
+        bool operator()(std::wstring_view a,std::wstring_view b) const {
+            return CompareStringOrdinal(a.data(),int(a.size()),b.data(),int(b.size()),TRUE)==CSTR_LESS_THAN;
+        }
+    };
+    std::set<wstring,ByName> names;
+    Process tracked{nullptr,CloseHandle};
+    wstring image;
+    ULONGLONG nextProbe{};
+    bool attempted{}, accepted{}, overridden{}, scanFailed{}, removed{};
+
+    void stop() {
+        Power::Stop();
+        tracked.reset();
+        image.clear();
+        nextProbe=0;
+        attempted=accepted=overridden=scanFailed=removed=false;
+    }
+
+    void catalog(const Paths& paths) {
+        std::set<wstring,ByName> next;
+        for (const auto& file:paths) next.insert(fs::path(file).filename().wstring());
+        names.swap(next);
+        removed=tracked && !containsPath(paths,image);
+        nextProbe=0;
+    }
+
+    bool bind(DWORD id) {
+        if (!id || id==GetCurrentProcessId()) return false;
+        auto candidate=open(id);
+        wstring path;
+        if (!Session::Identify(candidate.get(),path) || !containsPath(targets,path)) return false;
+        image=std::move(path);
+        tracked=std::move(candidate);
+        return true;
+    }
+
+    // Use executable names only as a cheap filter. The account, session
+    // and canonical executable path must all match before a plan can change.
+    bool probe() {
+        if (names.empty()) return true;
+        Process snapshot(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS,0),CloseHandle);
+        if (snapshot.get()==INVALID_HANDLE_VALUE) { snapshot.release(); return false; }
+        PROCESSENTRY32W entry{};
+        entry.dwSize=sizeof entry;
+        if (!Process32FirstW(snapshot.get(),&entry)) return false;
+        do {
+            if (names.count(entry.szExeFile) && bind(entry.th32ProcessID)) return true;
+        } while (Process32NextW(snapshot.get(),&entry));
+        return GetLastError()==ERROR_NO_MORE_FILES;
+    }
+
+    void poll() {
+        if (!enabled || !useUltimate || ending || choosing) return;
+        if (tracked && (removed || !alive(tracked))) {
+            // Wait for verified restoration before handing over to another game.
+            if (accepted && Power::Busy()) { Power::Stop(); return; }
+            if (accepted && Power::Changed()) overridden=true;
+            tracked.reset();
+            image.clear();
+            attempted=accepted=removed=false;
+            nextProbe=0;
+        }
+        if (!tracked) {
+            const auto now=GetTickCount64();
+            if (now<nextProbe) return;
+            nextProbe=now+3000;
+            try { scanFailed=!probe(); }
+            catch (...) { scanFailed=true; }
+            if (!tracked) {
+                // Respect an external choice across overlapping games.
+                if (!scanFailed) overridden=false;
+                return;
+            }
+        }
+        if (attempted || overridden || Power::Busy() || Power::Pending() ||
+            Session::Pending() || Legacy::Pending() || Update::Busy()) return;
+        attempted=true;
+        accepted=Power::Start(tracked.get());
+    }
+
+    wstring status() const {
+        if (Power::Pending() || Power::Busy()) return Power::Status();
+        if (!useUltimate) return L"Power plan · unchanged";
+        if (!enabled) return L"Ultimate Performance · Auto is off";
+        if (overridden) return L"Power plan changed externally · selection preserved";
+        if (scanFailed) return L"Power plan · retrying game detection";
+        if (!tracked) return L"Ultimate Performance · waiting for a game";
+        if (!attempted) return L"Power plan · waiting for recovery or update";
+        const auto result=Power::Status();
+        return result.empty() ? L"Power plan · unchanged" : result;
+    }
+} plan;
+
 void useTargets(Paths next)
 {
+    plan.catalog(next);
     targets=std::move(next);
     if (!containsPath(targets,selected)) selected=targets.empty()?wstring{}:targets.front();
 }
@@ -140,6 +244,7 @@ bool savedAutomatic(const wstring& path)
 constexpr size_t maxEntries=4096;
 void loadGames()
 {
+    useUltimate=false;
     selected=stored(L"Spiel",L"EXE");
     if (!localGame(selected)) selected.clear();
     const auto mode=stored(L"Library",L"Mode");
@@ -175,6 +280,7 @@ void loadGames()
         prefs.all=mode==L"All";
         choices=std::move(prefs);
         enabled=stored(L"Library",L"Enabled")==L"1";
+        useUltimate=stored(L"Library",L"UseUltimate")==L"1";
     }
     try { useTargets(resolveGames(choices)); }
     catch (...) { selected.clear(); enabled=false; }
@@ -188,7 +294,7 @@ bool saveGames()
     if (choices.included.size()>maxEntries || choices.excluded.size()>maxEntries) return false;
     wstring data=L"\xFEFF[Spiel]\r\nAppId=0\r\nEXE="+selected+L"\r\nAutomatikEXE="+
         (enabled?selected:L"")+L"\r\n[Library]\r\nMode="+(choices.all?L"All":L"Selected")+
-        L"\r\nEnabled="+(enabled?L"1":L"0")+L"\r\n";
+        L"\r\nEnabled="+(enabled?L"1":L"0")+L"\r\nUseUltimate="+(useUltimate?L"1":L"0")+L"\r\n";
     auto append=[&](const wchar_t* countKey,const wchar_t* prefix,const Paths& list) {
         data+=wstring(countKey)+L"="+std::to_wstring(list.size())+L"\r\n";
         for (size_t i=0;i<list.size();++i) {
@@ -234,6 +340,8 @@ bool choose(HWND hwnd,bool turnOn=false)
     choices=std::move(next);
     useTargets(std::move(resolved));
     if (targets.empty()) enabled=false;
+    if (enabled) plan.poll();
+    else plan.stop();
     game.reset();
     resetSamples();
     suspended=ambiguous=false;
@@ -300,14 +408,18 @@ bool Init(HWND hwnd)
 DWORD Pid() { return game ? GetProcessId(game.get()) : 0; }
 bool AutoEnabled() { return enabled; }
 bool Running() { return started || Session::Busy(); }
-bool Blocked() { return Running() || alive(game) || Session::Pending() || Legacy::Pending(); }
+bool Blocked() {
+    return Running() || alive(game) || Session::Pending() || Legacy::Pending() ||
+        alive(plan.tracked) || Power::Busy() || Power::Pending();
+}
 
 const wchar_t* Label()
 {
-    if (Session::Pending() || Legacy::Pending()) return L"Recovery pending";
+    if (Session::Pending() || Legacy::Pending() || Power::Pending()) return L"Recovery pending";
     if (Session::Active()) return L"Auto · Active";
     if (Session::Busy()) return started ? L"Auto · Starting" : L"Restoring priority";
     if (!enabled) return L"Gaming · Off";
+    if (Power::Active()) return L"Gaming · Ultimate";
     if (!game) return L"Gaming · On";
     if (suspended || ambiguous) return L"Auto · Paused";
     return recent.ready()?L"Auto · Ready":L"Auto · Checking";
@@ -335,6 +447,7 @@ void Toggle(HWND hwnd)
     if (ending || choosing) return;
     if (enabled) {
         enabled=false;
+        plan.stop();
         Stop();
         info=L"Auto is off";
         if (!saveGames())
@@ -364,6 +477,7 @@ void Shutdown()
 {
     ending=true;
     if (hook) UnhookWinEvent(hook);
+    plan.stop();
     Stop();
     game.reset();
     if (scanning.valid()) scanning.wait();
@@ -385,6 +499,7 @@ void Focus()
         if (Session::Identify(check.get(),path)) {
             const bool allowed=containsPath(targets,path);
             if (!allowed) refreshFor(id,path);
+            else if (!plan.tracked) plan.nextProbe=0;
             if (allowed && started) {
                 // The old guard must restore priority before another PID is bound.
                 pauseAutomatic(L"Switching games · restoring priority");
@@ -401,6 +516,7 @@ void Focus()
             } else if (allowed && Session::Busy()) nextCheck=0;
         }
     }
+    plan.poll();
     if (!game) return;
     if (lost && GetTickCount64()-lost>=3000) {
         pauseAutomatic(L"Game lost focus · waiting for new samples");
@@ -440,6 +556,7 @@ void Tick(HWND,const MetricsSnapshot& s,bool fresh)
         nextCheck=now+4000;
         Focus();
     }
+    plan.poll();
     const bool gameSample=fresh && game && s.gamePid==Pid() && s.qpc>0 && alive(game) && foreground()==Pid();
     if (gameSample && !lost && !ambiguous) {
         // GetSystemTimes cannot establish total CPU usage across processor groups.
@@ -517,7 +634,11 @@ void Menu(HWND hwnd)
     };
     add(0,Label());
     if (game) add(0,fs::path(selected).filename().wstring());
-    if (enabled && observedAt && !suspended && !started) add(0,lastLoad.empty()?recent.summary():lastLoad);
+    if (enabled && !game && alive(plan.tracked)) {
+        add(0,fs::path(plan.image).filename().wstring());
+        add(0,L"Priority · waiting for game focus");
+    }
+    else if (enabled && observedAt && !suspended && !started) add(0,lastLoad.empty()?recent.summary():lastLoad);
     else if (!info.empty() && !Session::Active()) add(0,info);
     if (enabled && observedAt && !suspended) {
         auto percent=[](float v) -> wstring {
@@ -528,19 +649,41 @@ void Menu(HWND hwnd)
             std::to_wstring((GetTickCount64()-observedAt)/1000)+L" s ago");
     }
     if (Session::Pending() || Session::Busy()) add(0,Session::Status());
+    add(0,plan.status());
     if (!Legacy::Status().empty()) add(0,Legacy::Status());
     AppendMenuW(m,MF_SEPARATOR,0,nullptr);
     add(14,enabled?L"Turn off Auto":selected.empty()?L"Turn on Auto · choose games…":L"Turn on Auto",
         enabled || (!Running() && !Session::Pending() && !Legacy::Pending() && !Update::Busy()));
+    AppendMenuW(m,MF_STRING | (useUltimate?MF_CHECKED:MF_UNCHECKED),15,L"Ultimate Performance");
     add(2,L"Manage games…",!Running());
     add(0,wstring(choices.all?L"All games":L"Selected games")+L" · "+std::to_wstring(targets.size())+L" available");
-    if (Session::Pending() || Legacy::Pending()) add(10,L"Retry recovery",!Running());
+    if (Session::Pending() || Legacy::Pending() || Power::Pending())
+        add(10,L"Retry recovery",!Running() && !Power::Busy());
     const auto id=popup(hwnd,m);
     if (id==14) Toggle(hwnd);
+    else if (id==15 && !ending) {
+        useUltimate=!useUltimate;
+        if (!saveGames()) {
+            const bool enabling=useUltimate;
+            useUltimate=false;
+            plan.stop();
+            MessageBoxW(hwnd,enabling ? L"Ultimate Performance could not be enabled." :
+                L"Ultimate Performance is off for this session. The change could not be saved.",
+                L"Gaming",MB_ICONWARNING);
+            return;
+        }
+        // A running priority session is tied to its original power scheme.
+        // Re-evaluate the workload if the user requests a different scheme.
+        if (started && (useUltimate || Power::Active()))
+            pauseAutomatic(L"Power preference changed · checking load again");
+        if (useUltimate) { plan.nextProbe=0; plan.poll(); }
+        else plan.stop();
+    }
     else if (id==2 && choose(hwnd)) Focus();
-    else if (id==10 && !Running()) {
+    else if (id==10 && !Running() && !Power::Busy()) {
         if (Legacy::Pending()) Legacy::Review(hwnd);
         if (Session::Pending()) Session::Recover();
+        if (Power::Pending()) Power::Recover();
     }
 }
 }

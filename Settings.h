@@ -43,27 +43,6 @@ constexpr int sliders[]={IDC_SLD_BG_ALPHA,IDC_SLD_TEXT_ALPHA,IDC_SLD_GRAPH_ALPHA
 constexpr int options[]={IDC_CHK_TOPMOST,IDC_CHK_DRAGMOVE,IDM_AUTO_SIZE,IDM_GAME_BUTTON,IDC_BTN_AUTOSTART};
 constexpr const wchar_t* behaviors[]={L"Always on top",L"Drag to move",L"Fit widget to content",L"Show Gaming button",L"Start with Windows"};
 
-inline bool linkStartsThisApp() {
-    wchar_t folder[MAX_PATH]{};
-    if(FAILED(SHGetFolderPathW(nullptr,CSIDL_STARTUP,nullptr,SHGFP_TYPE_CURRENT,folder))) return false;
-    const auto path=std::wstring(folder)+L"\\Monitoring.exe.lnk";
-    if(GetFileAttributesW(path.c_str())==INVALID_FILE_ATTRIBUTES) return false;
-    HRESULT init=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
-    IShellLinkW* link{}; bool matches=false;
-    if(SUCCEEDED(CoCreateInstance(CLSID_ShellLink,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&link)))) {
-        IPersistFile* file{};
-        if(SUCCEEDED(link->QueryInterface(IID_PPV_ARGS(&file)))) {
-            wchar_t target[MAX_PATH]{},args[512]{};
-            matches=SUCCEEDED(file->Load(path.c_str(),STGM_READ)) &&
-                SUCCEEDED(link->GetPath(target,MAX_PATH,nullptr,SLGP_RAWPATH)) &&
-                SUCCEEDED(link->GetArguments(args,512)) && !*args && !_wcsicmp(target,GetExePath().c_str());
-            file->Release();
-        }
-        link->Release();
-    }
-    if(SUCCEEDED(init)) CoUninitialize();
-    return matches;
-}
 inline COLORREF visibleColor(int id) {
     auto c=Palette::get(gS.palette,t.dark);
     switch(id) {
@@ -202,7 +181,7 @@ inline void position(HWND h,bool opening,const RECT* suggested=nullptr) {
 }
 inline void show(HWND h) {
     if(!h) return;
-    startupFolder=linkStartsThisApp();
+    startupFolder=StartupLinkMatches();
     startEnabled=startupFolder || IsAutostartEnabled();
     if(!IsWindowVisible(h)) position(h,true);
     ShowWindow(h,SW_SHOWNORMAL);

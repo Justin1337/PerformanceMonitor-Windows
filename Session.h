@@ -13,11 +13,24 @@ namespace Session {
     // Start accepts a request. Only Active confirms that the change took effect.
     bool Start(HANDLE game, DWORD seconds);
     void Stop();
-    void Shutdown();   // Signal stop and join after the message loop exits.
+    void Shutdown();   // Stop both guards and join after the message loop exits.
     bool Recover();    // At startup or on explicit retry.
 
     bool Busy();
     bool Active();
     bool Pending();
     std::wstring Status();
+
+    // Independent of priority and foreground ownership. The game handle
+    // identifies the process whose lifetime bounds the power plan change.
+    namespace Power {
+        bool Start(HANDLE game);
+        void Stop();
+        bool Busy();
+        bool Active();
+        bool Pending();
+        bool Changed(); // The last session preserved an external plan selection.
+        std::wstring Status();
+        bool Recover();
+    }
 }

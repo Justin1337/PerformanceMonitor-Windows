@@ -91,6 +91,7 @@ static int Run(HINSTANCE instance, int argc, wchar_t** argv)
     }
 
     // Recover pending changes before enabling new sessions.
+    Session::Power::Recover();
     Session::Recover();
     AppState app{};
     int result = ERROR_APP_INIT_FAILURE;
@@ -98,8 +99,9 @@ static int Run(HINSTANCE instance, int argc, wchar_t** argv)
         HWND hwnd = app.gui.hwndWidget;
         if (Gaming::Init(hwnd)) {
             Update::Ready(hwnd);
-            if (!legacy.empty() || Session::Pending())
-                MessageBoxW(hwnd,(legacy+L"\n"+Session::Status()).c_str(),L"Review recovery options",MB_ICONWARNING);
+            if (!legacy.empty() || Session::Pending() || Session::Power::Pending())
+                MessageBoxW(hwnd,(legacy+L"\n"+Session::Status()+L"\n"+Session::Power::Status()).c_str(),
+                    L"Review recovery options",MB_ICONWARNING);
             MSG message{};
             int state;
             while ((state = GetMessageW(&message,nullptr,0,0)) > 0) {
@@ -113,7 +115,7 @@ static int Run(HINSTANCE instance, int argc, wchar_t** argv)
     }
     AppShutdown(app);
     ReleaseMutex(widget.get());
-    return Session::Pending() ? ERROR_RETRY : result;
+    return Session::Pending() || Session::Power::Pending() ? ERROR_RETRY : result;
 }
 
 int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR, _In_ int)
