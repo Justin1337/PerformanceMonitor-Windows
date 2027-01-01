@@ -14,7 +14,7 @@ inline constexpr UINT     TRAY_ID = 1;
 
 // Layout
 enum class LayoutMode : int { Vertical = 0, Horizontal = 1 };
-enum class ClockPosition : int { Off, Above, Below };
+enum class ClockPosition : int { Off, Above, Below, Left, Right };
 
 // Metrics
 enum MetricBit : uint32_t {
@@ -42,6 +42,8 @@ enum TrayMenuId : int {
     IDM_CLOCK_OFF = 2008,
     IDM_CLOCK_ABOVE = 2009,
     IDM_CLOCK_BELOW = 2010,
+    IDM_CLOCK_LEFT = 2011,
+    IDM_CLOCK_RIGHT = 2012,
 };
 
 // Settings Controls IDs

@@ -46,8 +46,11 @@ inline int fit(HWND owner,int w,int h) {
     RECT a=workArea(owner);
     return std::max(1,std::min({int(dpi(owner)),(width(a)-30)*96/w,(height(a)-76)*96/h}));
 }
-inline void place(HWND h,HWND owner,int w,int tall,const RECT* keep=nullptr) {
+inline void place(HWND h,HWND owner,int w,int tall,const RECT* keep=nullptr,HWND companion=nullptr) {
     RECT anchor{}; GetWindowRect(owner,&anchor);
+    RECT extra{};
+    if(companion && IsWindowVisible(companion) && GetWindowRect(companion,&extra))
+        UnionRect(&anchor,&anchor,&extra);
     RECT r=rect(0,0,w,tall);
     auto style=DWORD(GetWindowLongPtrW(h,GWL_STYLE));
     auto ex=DWORD(GetWindowLongPtrW(h,GWL_EXSTYLE));

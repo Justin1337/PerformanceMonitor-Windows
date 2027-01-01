@@ -48,6 +48,21 @@ constexpr const wchar_t* sliderLabels[]={L"Background opacity",L"Text opacity",L
 constexpr const wchar_t* weights[]={L"Light",L"Semilight",L"Regular",L"Semibold",L"Bold",L"Black"};
 static_assert(_countof(sliders)==_countof(sliderLabels));
 constexpr int showClock=5128,behaviorRow=36,clockRow=4,clockSliderStep=28;
+struct ClockButton { int id; ClockPosition side; const wchar_t* label; };
+constexpr ClockButton clockButtons[]={
+    {IDM_CLOCK_ABOVE,ClockPosition::Above,L"Above"},
+    {IDM_CLOCK_BELOW,ClockPosition::Below,L"Below"},
+    {IDM_CLOCK_LEFT,ClockPosition::Left,L"Left"},
+    {IDM_CLOCK_RIGHT,ClockPosition::Right,L"Right"}
+};
+inline const ClockButton* clockButton(int id) {
+    for(const auto& item:clockButtons) if(item.id==id) return &item;
+    return nullptr;
+}
+inline bool clockAvailable(const ClockButton& item) {
+    return gS.layout==LayoutMode::Horizontal ||
+        item.side==ClockPosition::Above || item.side==ClockPosition::Below;
+}
 constexpr int behaviorY(int i) { return 187+i*behaviorRow+(i>clockRow ? 2*clockSliderStep+2 : 0); }
 constexpr int clockSliderY(int id) {
     return behaviorY(clockRow)+behaviorRow+(id==clockSize ? clockSliderStep : 0);
@@ -93,6 +108,7 @@ inline bool checked(int id) {
     if(isMode(id)) return id==modeFirst+gS.colorMode;
     if(isPalette(id)) return id==paletteFirst+gS.palette;
     if(isTab(id)) return id==page;
+    if(const auto* item=clockButton(id)) return item->side==gS.preferredClockPosition();
     for(int i=0;i<kMetricCount;++i) {
         if(id==checks[i]) return (gMetricEnabled&bits[i])!=0;
         if(id==charts[i]) return (gMetricGraphs&bits[i])!=0;
@@ -105,8 +121,6 @@ inline bool checked(int id) {
     case IDM_AUTO_SIZE: return gS.autoSize;
     case IDM_GAME_BUTTON: return gS.showGamingBtn!=0;
     case showClock: return gS.showClock;
-    case IDM_CLOCK_ABOVE: return gS.clockPosition==ClockPosition::Above;
-    case IDM_CLOCK_BELOW: return gS.clockPosition==ClockPosition::Below;
     case IDC_BTN_AUTOSTART: return startEnabled;
     default: return false;
     }
@@ -139,8 +153,15 @@ inline void layout(HWND h) {
     t.move(h,IDC_RAD_VERT,38,133,183,34,page==pageWindow);
     t.move(h,IDC_RAD_HORZ,235,133,183,34,page==pageWindow);
     for(int i=0;i<optionCount;++i) t.move(h,options[i],351,behaviorY(i)+1,64,behaviorRow-2,page==pageWindow);
-    t.move(h,IDM_CLOCK_ABOVE,178,behaviorY(clockRow)+3,78,30,page==pageWindow);
-    t.move(h,IDM_CLOCK_BELOW,262,behaviorY(clockRow)+3,78,30,page==pageWindow);
+    const bool horizontal=gS.layout==LayoutMode::Horizontal;
+    for(int i=0;i<int(_countof(clockButtons));++i) {
+        const auto& item=clockButtons[i];
+        const bool visible=page==pageWindow && clockAvailable(item);
+        if(!visible && GetFocus()==GetDlgItem(h,item.id))
+            SetFocus(GetDlgItem(h,page==pageWindow ? IDC_RAD_VERT : page));
+        t.move(h,item.id,horizontal?122+58*i:178+84*i,behaviorY(clockRow)+3,
+            horizontal?53:78,30,visible);
+    }
     for(int id:{clockWeight,clockSize}) t.move(h,id,178,clockSliderY(id),162,26,page==pageWindow);
     t.move(h,IDC_BTN_HIDE,328,474,106,34);
     RedrawWindow(h,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);
@@ -197,7 +218,8 @@ inline void position(HWND h,bool opening,const RECT* suggested=nullptr) {
     if(!t.body || scale!=t.scale) applyTheme(h,scale);
     RECT previous{};
     GetWindowRect(h,&previous);
-    place(h,reference,t.px(panelWidth),t.px(panelHeight),opening ? nullptr : suggested ? suggested : &previous);
+    place(h,reference,t.px(panelWidth),t.px(panelHeight),opening ? nullptr : suggested ? suggested : &previous,
+          opening ? GuiClockWindow() : nullptr);
     layout(h);
     placing=false;
 }
@@ -251,7 +273,7 @@ inline void paint(HWND h,HDC dc) {
             if(options[i]==IDC_BTN_AUTOSTART && startupFolder) {
                 label(behaviors[i],40,y+1,285,18,t.body,t.fg);
                 label(L"Managed in the Windows Startup folder",40,y+18,300,16,t.small,t.dim);
-            } else label(behaviors[i],40,y,i==clockRow?136:290,behaviorRow,t.body,t.fg);
+            } else label(behaviors[i],40,y,i==clockRow?80:290,behaviorRow,t.body,t.fg);
         }
     }
     if(page==pageThemes) {
@@ -364,7 +386,7 @@ inline void draw(const DRAWITEMSTRUCT& d) {
         }
         r.left+=t.px(size+10);
         text(dc,compact?t.small:t.body,label,r,compact?t.dim:t.fg);
-    } else if(id==IDM_CLOCK_ABOVE || id==IDM_CLOCK_BELOW) {
+    } else if(clockButton(id)) {
         drawButton(d,t,checked(id),t.surface);
         return;
     } else if(id==IDC_RAD_VERT || id==IDC_RAD_HORZ) {
@@ -456,8 +478,8 @@ inline void create(HWND h) {
     button(h,IDC_RAD_VERT,L"Vertical");button(h,IDC_RAD_HORZ,L"Horizontal");
     for(int i=0;i<optionCount;++i) {
         if(i==clockRow) {
-            SetWindowSubclass(button(h,IDM_CLOCK_ABOVE,L"Above"),toggleProc,IDM_CLOCK_ABOVE,0);
-            SetWindowSubclass(button(h,IDM_CLOCK_BELOW,L"Below"),toggleProc,IDM_CLOCK_BELOW,0);
+            for(const auto& item:clockButtons)
+                SetWindowSubclass(button(h,item.id,item.label),toggleProc,item.id,0);
         }
         button(h,options[i],behaviors[i]);
     }
@@ -531,16 +553,18 @@ inline void command(HWND h,int id) {
             gMetricEnabled|=gMetricGraphs;
         }
     }
-    if(id==IDC_RAD_VERT || id==IDC_RAD_HORZ)
+    if(id==IDC_RAD_VERT || id==IDC_RAD_HORZ) {
         gS.layout=id==IDC_RAD_VERT ? LayoutMode::Vertical : LayoutMode::Horizontal;
+        layout(h);
+    }
     if(id==IDC_CHK_TOPMOST) gS.topmost=!gS.topmost;
     if(id==IDC_CHK_DRAGMOVE) gS.dragMoveEnable=!gS.dragMoveEnable;
     if(id==IDM_AUTO_SIZE) gS.autoSize=!gS.autoSize;
     if(id==IDM_GAME_BUTTON) gS.showGamingBtn=!gS.showGamingBtn;
     if(id==showClock) gS.showClock=!gS.showClock;
-    if(id==IDM_CLOCK_ABOVE || id==IDM_CLOCK_BELOW) {
-        gS.clockPosition=id==IDM_CLOCK_ABOVE ? ClockPosition::Above : ClockPosition::Below;
-        gS.showClock=true;
+    if(const auto* item=clockButton(id)) {
+        if(!clockAvailable(*item)) return;
+        gS.selectClockPosition(item->side);
     }
     if(id==IDC_CHK_TOPMOST)
         SetWindowPos(GetWindow(h,GW_OWNER),gS.topmost?HWND_TOPMOST:HWND_NOTOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);

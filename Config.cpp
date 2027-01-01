@@ -154,6 +154,10 @@ void LoadSettings()
     gS.clockWeight = ClampInt(ReadIniInt(ini, sec, L"clockWeight", 0), 0, 5);
     gS.showClock = ReadIniInt(ini, sec, L"showClock", 0) != 0;
     gS.clockPosition = ReadIniInt(ini, sec, L"clockPosition", 1) == 2 ? ClockPosition::Below : ClockPosition::Above;
+    const int horizontal = ReadIniInt(ini, sec, L"horizontalClockPosition", 0);
+    gS.horizontalClockPosition = horizontal >= static_cast<int>(ClockPosition::Above) &&
+        horizontal <= static_cast<int>(ClockPosition::Right)
+        ? static_cast<ClockPosition>(horizontal) : ClockPosition::Off;
     gS.layout = (LayoutMode)ClampInt(ReadIniInt(ini, sec, L"layout", 0), 0, 1);
     gS.cornerRadiusPx = ClampInt(ReadIniInt(ini, sec, L"cornerRadiusPx", 0), 0, 60);
 
@@ -228,6 +232,7 @@ void SaveSettings()
     WriteIniInt(ini, sec, L"clockSize", gS.clockSize);
     WriteIniInt(ini, sec, L"showClock", gS.showClock ? 1 : 0);
     WriteIniInt(ini, sec, L"clockPosition", static_cast<int>(gS.clockPosition));
+    WriteIniInt(ini, sec, L"horizontalClockPosition", static_cast<int>(gS.horizontalClockPosition));
 
     WriteIniInt(ini, sec, L"metricEnabled", (int)gMetricEnabled);
     WriteIniInt(ini, sec, L"metricGraphs", (int)gMetricGraphs);

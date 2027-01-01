@@ -15,7 +15,9 @@ static UINT taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
 static bool closing = false;
 bool GuiClosing() { return closing; }
 static bool hidden = false;
+static bool dragging = false;
 static GuiState* gGui = nullptr;
+HWND GuiClockWindow() { return gGui ? gGui->hwndClock : nullptr; }
 static MetricsSnapshot gSnap{};
 
 // ------------------------- Helpers -----------------------------------------
@@ -129,10 +131,13 @@ static void ShowContextMenu(HWND hwnd)
     AppendMenuW(menu, MF_STRING, IDM_GAME, L"Gaming mode…");
     if (HMENU clock=CreatePopupMenu()) {
         AppendMenuW(clock,MF_STRING,IDM_CLOCK_OFF,L"Off");
-        AppendMenuW(clock,MF_STRING,IDM_CLOCK_ABOVE,L"Above");
-        AppendMenuW(clock,MF_STRING,IDM_CLOCK_BELOW,L"Below");
-        CheckMenuRadioItem(clock,IDM_CLOCK_OFF,IDM_CLOCK_BELOW,
-            IDM_CLOCK_OFF+(gS.showClock ? static_cast<int>(gS.clockPosition) : 0),MF_BYCOMMAND);
+        int checked=IDM_CLOCK_OFF;
+        for (const auto& item:WidgetSettings::clockButtons) {
+            if (!WidgetSettings::clockAvailable(item)) continue;
+            AppendMenuW(clock,MF_STRING,item.id,item.label);
+            if (gS.showClock && item.side==gS.preferredClockPosition()) checked=item.id;
+        }
+        CheckMenuRadioItem(clock,IDM_CLOCK_OFF,IDM_CLOCK_RIGHT,checked,MF_BYCOMMAND);
         if (!AppendMenuW(menu,MF_POPUP,reinterpret_cast<UINT_PTR>(clock),L"Clock")) DestroyMenu(clock);
     }
     AppendMenuW(menu, MF_STRING | (gS.greenGraphs ? MF_CHECKED : MF_UNCHECKED),
@@ -654,13 +659,13 @@ static void RenderWidget(HWND hwnd)
 // An owned window keeps the metric layout, hit targets and saved anchor independent of the clock.
 namespace ClockWidget {
 struct Layout {
-    LONG widgetTop;
+    LONG widgetLeft,widgetTop;
     RECT clock;
 };
 
 ClockPosition position()
 {
-    return gS.showClock ? gS.clockPosition : ClockPosition::Off;
+    return gS.showClock ? gS.preferredClockPosition() : ClockPosition::Off;
 }
 
 // Keep the date and margins independent of the digit size. Use a fixed
@@ -682,11 +687,28 @@ ClockMetrics measure(int width,int dpi,int available)
 }
 
 // Reserve space on the selected side. Only the displayed position moves.
-Layout arrange(const RECT& owner,const RECT& work,int dpi,ClockPosition choice)
+Layout arrange(const RECT& owner,const RECT& work,int dpi,ClockPosition choice,bool moving=false)
 {
-    const Layout alone{owner.top,{}};
+    const Layout alone{owner.left,owner.top,{}};
     if (choice==ClockPosition::Off || IsRectEmpty(&owner) || IsRectEmpty(&work)) return alone;
     const int gap=MulDiv(8,dpi,96);
+    // Keep both panels together across display edges. Fit them to the work area on drop.
+    if (choice==ClockPosition::Left || choice==ClockPosition::Right) {
+        const bool left=choice==ClockPosition::Left;
+        const int widgetWidth=owner.right-owner.left;
+        const int room=work.right-work.left-widgetWidth-gap;
+        const int width=std::min(room,MulDiv(230,dpi,96));
+        if (width<80 || work.bottom-work.top<40) return alone;
+        const int height=measure(width,dpi,work.bottom-work.top).height;
+        const int reserve=width+gap;
+        LONG x=owner.left, y=owner.top;
+        if (!moving) {
+            x=left ? std::max(x,work.left+reserve) : std::min(x,work.right-widgetWidth-reserve);
+            y=std::min(y,work.bottom-height);
+        }
+        const LONG clockX=left ? x-reserve : x+widgetWidth+gap;
+        return {x,y,{clockX,y,clockX+width,y+height}};
+    }
     const int width=std::min({int(owner.right-owner.left),int(work.right-work.left),MulDiv(360,dpi,96)});
     const int widgetHeight=owner.bottom-owner.top;
     const int room=work.bottom-work.top-widgetHeight-gap;
@@ -694,11 +716,11 @@ Layout arrange(const RECT& owner,const RECT& work,int dpi,ClockPosition choice)
     const int height=measure(width,dpi,room).height;
     const bool above=choice==ClockPosition::Above;
     const int reserve=height+gap;
-    const LONG top=above ? std::max(owner.top,work.top+reserve)
-                         : std::min(owner.top,work.bottom-widgetHeight-reserve);
-    const LONG left=ClampInt(owner.left,work.left,work.right-width);
+    LONG top=owner.top;
+    if (!moving) top=above ? std::max(top,work.top+reserve) : std::min(top,work.bottom-widgetHeight-reserve);
+    const LONG left=moving ? owner.left : ClampInt(owner.left,work.left,work.right-width);
     const LONG y=above ? top-reserve : top+widgetHeight+gap;
-    return {top,{left,y,left+width,y+height}};
+    return {owner.left,top,{left,y,left+width,y+height}};
 }
 
 void draw(Gdiplus::Graphics& g,int width,int height,int dpi,const SYSTEMTIME& local)
@@ -791,6 +813,14 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp)
     const HWND owner=GetWindow(h,GW_OWNER);
     switch (msg) {
     case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
+    case WM_LBUTTONDOWN:
+        if (gS.dragMoveEnable && owner && !closing) {
+            // Let the metrics window run the native move loop and save the shared position.
+            POINT pt=PtFromLParamClient(lp);
+            if (ClientToScreen(h,&pt))
+                return SendMessageW(owner,WM_NCLBUTTONDOWN,HTCAPTION,MAKELPARAM(pt.x,pt.y));
+        }
+        break;
     case WM_RBUTTONUP:
     case WM_CONTEXTMENU: ShowContextMenu(owner); return 0;
     case WM_LBUTTONDBLCLK: PostMessageW(owner,WM_COMMAND,IDM_TRAY_SHOW_SETTINGS,0); return 0;
@@ -863,7 +893,7 @@ void sync(bool force=false)
     const auto& colors=Palette::active;
     auto stamp=std::make_tuple(now.wYear,now.wMonth,now.wDay,now.wHour,now.wMinute,dpi,
         colors.panel,colors.text,colors.border,Palette::opacity(),gS.textAlphaPct,gS.borderEnable,
-        gS.borderPx,gS.cornerRadiusPx,WidgetSettings::t.high,gS.clockPosition,gS.clockWeight,gS.clockSize,gS.topmost);
+        gS.borderPx,gS.cornerRadiusPx,WidgetSettings::t.high,position(),gS.clockWeight,gS.clockSize,gS.topmost);
     static decltype(stamp) last{};
     static RECT anchor{},previous{};
     static LOGFONTW previousFont{};
@@ -874,10 +904,10 @@ void sync(bool force=false)
     MONITORINFO screen{};
     screen.cbSize=sizeof(screen);
     if (!GetMonitorInfoW(MonitorFromWindow(owner,MONITOR_DEFAULTTONEAREST),&screen)) return;
-    const auto layout=arrange(rect,screen.rcWork,dpi,position());
+    const auto layout=arrange(rect,screen.rcWork,dpi,position(),dragging);
     const RECT& target=layout.clock;
-    // During a drag, wait for the owner to settle before showing a displaced clock.
-    if (layout.widgetTop!=rect.top || IsRectEmpty(&target)) {
+    // A display change may still require repositioning the owner.
+    if (layout.widgetLeft!=rect.left || layout.widgetTop!=rect.top || IsRectEmpty(&target)) {
         if (clock && IsWindowVisible(clock)) ShowWindow(clock,SW_HIDE);
         return;
     }
@@ -900,10 +930,10 @@ void sync(bool force=false)
 // Coalesce display changes during exclusive fullscreen transitions.
 namespace {
 constexpr UINT_PTR positionTimer=2;
-bool dragging{}, placing{}, settleAgain{};
+bool placing{}, settleAgain{};
 RECT dragStart{};
 HMONITOR dragDisplay{};
-LONG clockOffset{};
+POINT clockOffset{};
 SIZE requested{};
 ClockPosition requestedClock=ClockPosition::Off;
 int requestedClockSize{};
@@ -984,14 +1014,14 @@ void ApplyWidgetRect(HWND hwnd, const POINT* manual=nullptr, HMONITOR draggedTo=
         const auto side=ClockWidget::position();
         const auto layout=ClockWidget::arrange({pt.x,pt.y,pt.x+width,pt.y+height},area,dpi,side);
         if (!SetWindowPos(hwnd,gS.topmost?HWND_TOPMOST:HWND_NOTOPMOST,
-            pt.x,layout.widgetTop,width,height,SWP_NOACTIVATE)) {
+            layout.widgetLeft,layout.widgetTop,width,height,SWP_NOACTIVATE)) {
             requested={};
             break;
         }
         if (dpi!=WidgetDpi() && pass==0) continue;
         requestedClock=side;
         requestedClockSize=gS.clockSize;
-        clockOffset=layout.widgetTop-pt.y;
+        clockOffset={layout.widgetLeft-pt.x,layout.widgetTop-pt.y};
         // Older profiles only stored free travel. Preserve their first
         // displayed position before tracking content and display sizes separately.
         if (!capture && !reference.workWidth && screen.name==reference.name && dpi==reference.dpi)
@@ -1203,9 +1233,11 @@ static LRESULT CALLBACK WidgetProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
         case IDM_CLOCK_OFF:
         case IDM_CLOCK_ABOVE:
         case IDM_CLOCK_BELOW:
-            gS.showClock=LOWORD(wParam)!=IDM_CLOCK_OFF;
-            if (gS.showClock)
-                gS.clockPosition=LOWORD(wParam)==IDM_CLOCK_BELOW ? ClockPosition::Below : ClockPosition::Above;
+        case IDM_CLOCK_LEFT:
+        case IDM_CLOCK_RIGHT:
+            if (const auto* item=WidgetSettings::clockButton(LOWORD(wParam)))
+                gS.selectClockPosition(item->side);
+            else gS.selectClockPosition(ClockPosition::Off);
             GuiRequestRedraw();
             if (gGui && gGui->hwndSettings)
                 RedrawWindow(gGui->hwndSettings,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);
@@ -1255,8 +1287,11 @@ static LRESULT CALLBACK WidgetProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
         dragging=false;
         const auto display=changed ? MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST) : nullptr;
         POINT pt{wr.left,wr.top};
-        // A horizontal drag must not save the temporary vertical shift.
-        if (changed && display==dragDisplay && wr.top==dragStart.top) pt.y-=clockOffset;
+        // Preserve the saved anchor on any axis the user did not move.
+        if (changed && display==dragDisplay) {
+            if (wr.left==dragStart.left) pt.x-=clockOffset.x;
+            if (wr.top==dragStart.top) pt.y-=clockOffset.y;
+        }
         ApplyWidgetRect(hwnd,changed?&pt:nullptr,display);
         GuiRequestRedraw();
         return 0;

@@ -35,12 +35,14 @@ With **Horizontal** layout, each graph sits below its reading. With **Vertical**
 
 ![Clock above the vertical widget with a sample date and time](docs/images/widget-clock.png)
 
-Turn on **Show clock** in **Settings → Behavior**. Choose **Above** or **Below** there or right-click either panel and open **Clock**. The clock follows the widget and uses its colors, opacity, corners and **Value font** family and italic setting. It shows the local time in 24-hour format and the date in your Windows regional format.
+Turn on **Show clock** in **Settings → Behavior**. Choose **Above** or **Below** there or right-click either panel and open **Clock**. In the **Horizontal** layout you can also choose **Left** or **Right**. The widget remembers the position for each layout.
+
+The clock follows the widget and uses its colors, opacity, corners and **Value font** family and italic setting. It shows the local time in 24-hour format and the date in your Windows regional format.
 
 - **Time size** scales the digits from 40% to 120%. It starts at 85%. The clock panel automatically gets shorter or taller as you move the slider. Its width and date stay the same. Wide digits are fitted to the available space.
 - **Time weight** ranges from Light to Black. Changing the weight leaves the panel height unchanged. Neither slider affects the metric text.
 
-Near a screen edge, the metrics panel moves just far enough to keep the clock on the selected side. As the clock shrinks, the metrics panel moves back toward its saved position. Choose **Clock → Off** to restore the saved widget position. The clock starts off and remembers your chosen side when hidden. If both panels cannot fit even with a shorter clock, only the metrics panel is shown until space becomes available.
+Near a screen edge, the metrics panel moves just far enough to keep the clock on the selected side. As the clock shrinks, the metrics panel moves back toward its saved position. Choose **Clock → Off** to restore the saved widget position. The clock starts off and remembers your chosen side when hidden. If both panels cannot fit even with a smaller clock, only the metrics panel is shown until space becomes available.
 
 ### Themes and colors
 
@@ -54,7 +56,9 @@ Near a screen edge, the metrics panel moves just far enough to keep the clock on
 
 Under **Appearance → Colors**, choose **Buttons** to set the color of active switches and primary buttons. Choose **Gaming** to give the widget's Gaming button its own background. Text changes between black and white for contrast. **Reset buttons** restores the Windows accent and the original Gaming button background without changing other colors.
 
-Drag the widget to the desired display. It remembers its location relative to the monitor and adjusts when the available desktop changes. Settings opens beside the widget or above or below it when space is limited. The panel stays in place while you change metrics, graphs, layout or colors. Close and reopen it to position it next to the widget again. **Hide widget** keeps the app in the notification area. Choose **Exit** to stop it.
+Turn on **Settings → Behavior → Drag to move** to move both panels together. Drag the clock or the metrics area to the desired display. The widget remembers its location relative to the monitor and adjusts when the available desktop changes.
+
+Settings opens beside the widget or above or below it when space is limited. The panel stays in place while you change metrics, graphs, layout or colors. Close and reopen it to position it next to the widget again. **Hide widget** keeps the app in the notification area. Choose **Exit** to stop it.
 
 ## GPU temperature
 

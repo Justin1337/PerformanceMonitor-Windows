@@ -59,6 +59,24 @@ struct Settings
     int clockWeight = 0;
     int clockSize = 85; // Percentage of the original time size.
     ClockPosition clockPosition = ClockPosition::Above;
+    // Inherit the previous shared position until a horizontal preference is set.
+    ClockPosition horizontalClockPosition = ClockPosition::Off;
+
+    ClockPosition preferredClockPosition() const {
+        return layout==LayoutMode::Horizontal && horizontalClockPosition!=ClockPosition::Off
+            ? horizontalClockPosition : clockPosition;
+    }
+
+    void selectClockPosition(ClockPosition pos) {
+        if (pos==ClockPosition::Off) {
+            showClock=false;
+            return;
+        }
+        if (layout==LayoutMode::Horizontal) horizontalClockPosition=pos;
+        else if (pos==ClockPosition::Above || pos==ClockPosition::Below) clockPosition=pos;
+        else return;
+        showClock=true;
+    }
 
     void SetDefaultFonts();
 };

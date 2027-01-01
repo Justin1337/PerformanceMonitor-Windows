@@ -18,6 +18,7 @@ struct GuiState
 bool GuiInit(HINSTANCE hInst, GuiState& io);
 void GuiShutdown(GuiState& io);
 bool GuiClosing();
+HWND GuiClockWindow();
 
 // Render trigger
 void GuiRequestRedraw();
