@@ -661,6 +661,24 @@ ClockPosition position()
     return gS.showClock ? gS.clockPosition : ClockPosition::Off;
 }
 
+// Keep the date and margins independent of the digit size. Use a fixed
+// line height for all digits so the clock stays still at minute changes.
+struct ClockMetrics {
+    float reference, timeTop, bottomPadding;
+    int height;
+};
+
+ClockMetrics measure(int width,int dpi,int available)
+{
+    // At 96 DPI, allow 34 px for the date and gap, 47 px for the
+    // normal time line and 11 px below it. Fit narrow or shallow displays.
+    const float unit=std::min({dpi/96.f,width*.49f/112.f,available/63.f});
+    const float top=34*unit, bottom=11*unit;
+    const float digits=47*unit*(gS.clockSize/100.f);
+    const int height=std::min(available,std::max(40,int(std::lround(top+digits+bottom))));
+    return {112*unit,top,bottom,height};
+}
+
 // Reserve space on the selected side. Only the displayed position moves.
 Layout arrange(const RECT& owner,const RECT& work,int dpi,ClockPosition choice)
 {
@@ -670,8 +688,8 @@ Layout arrange(const RECT& owner,const RECT& work,int dpi,ClockPosition choice)
     const int width=std::min({int(owner.right-owner.left),int(work.right-work.left),MulDiv(360,dpi,96)});
     const int widgetHeight=owner.bottom-owner.top;
     const int room=work.bottom-work.top-widgetHeight-gap;
-    const int height=std::min({MulDiv(112,dpi,96),MulDiv(width,49,100),room});
-    if (width<80 || height<40) return alone;
+    if (width<80 || room<40) return alone;
+    const int height=measure(width,dpi,room).height;
     const bool above=choice==ClockPosition::Above;
     const int reserve=height+gap;
     const LONG top=above ? std::max(owner.top,work.top+reserve)
@@ -712,7 +730,8 @@ void draw(Gdiplus::Graphics& g,int width,int height,int dpi,const SYSTEMTIME& lo
     const int weight=gS.clockWeight;
     const bool bold=weight>=4 && !(plain&FontStyleBold) && face->IsStyleAvailable(plain|FontStyleBold);
     const int style=bold ? plain|FontStyleBold : plain;
-    const float scale=std::min(dpi/96.f,height/100.f);
+    const auto metrics=measure(width,dpi,height);
+    const float scale=std::min(dpi/96.f,metrics.reference/100.f);
     const float pad=std::max(10.f*scale,float(gS.borderEnable ? gS.borderPx : 0)+3.f);
     StringFormat format(StringFormat::GenericTypographic());
     format.SetFormatFlags(StringFormatFlagsNoWrap|StringFormatFlagsNoClip);
@@ -722,22 +741,23 @@ void draw(Gdiplus::Graphics& g,int width,int height,int dpi,const SYSTEMTIME& lo
     if (label.Width>0 && width>2*pad) {
         const float factor=std::min(1.f,(width-2*pad)/label.Width);
         Font fitted(face,13.f*scale*factor,plain,UnitPixel);
-        g.DrawString(date,-1,&fitted,PointF(pad,height*.17f-label.Height*factor*.5f),&format,&ink);
+        g.DrawString(date,-1,&fitted,PointF(pad,metrics.reference*.17f-label.Height*factor*.5f),&format,&ink);
     }
 
     // Adjust the same typeface's outlines between its regular and bold cuts.
     // Font families without a bold cut use a wider stroke for the last two steps.
     constexpr float strokes[]={-.025f,-.0125f,0,.020f,0,.027f};
     static_assert(_countof(strokes)==_countof(WidgetSettings::weights));
-    const float em=height*.55f*(gS.clockSize/100.f);
+    const float em=metrics.reference*.55f*(gS.clockSize/100.f);
     const float stroke=em*(weight>=4 && !bold ? .04f+.02f*(weight-4) : strokes[weight]);
     GraphicsPath glyphs(FillModeWinding);
     glyphs.AddString(time,-1,face,style,em,PointF(),&format);
     RectF box{};
     glyphs.GetBounds(&box);
     if (box.Width<=0 || box.Height<=0 || width<=2*pad) return;
+    const float lineHeight=height-metrics.timeTop-metrics.bottomPadding;
     const float fit=std::min({1.f,(width-2*pad)/(box.Width+std::abs(stroke)),
-                              height*.52f/(box.Height+std::abs(stroke))});
+                              lineHeight/(box.Height+std::abs(stroke))});
     // Reduce a single coverage mask so thin outlines stay smooth over translucent panels.
     const int samples=dpi>144 ? 2 : 4;
     Bitmap layer(width*samples,height*samples,PixelFormat32bppPARGB);
@@ -747,7 +767,7 @@ void draw(Gdiplus::Graphics& g,int width,int height,int dpi,const SYSTEMTIME& lo
         mask.SetCompositingMode(CompositingModeSourceCopy);
         mask.SetSmoothingMode(SmoothingModeNone);
         mask.ScaleTransform(float(samples),float(samples));
-        mask.TranslateTransform(pad+std::abs(stroke)*.5f,height*.59f);
+        mask.TranslateTransform(pad+std::abs(stroke)*.5f,metrics.timeTop+lineHeight*.5f);
         mask.ScaleTransform(fit,fit);
         mask.TranslateTransform(-box.X,-box.Y-box.Height*.5f);
         mask.FillPath(&ink,&glyphs);
@@ -884,6 +904,7 @@ HMONITOR dragDisplay{};
 LONG clockOffset{};
 SIZE requested{};
 ClockPosition requestedClock=ClockPosition::Off;
+int requestedClockSize{};
 
 void schedulePlacement(HWND hwnd, bool settle=true)
 {
@@ -967,6 +988,7 @@ void ApplyWidgetRect(HWND hwnd, const POINT* manual=nullptr, HMONITOR draggedTo=
         }
         if (dpi!=WidgetDpi() && pass==0) continue;
         requestedClock=side;
+        requestedClockSize=gS.clockSize;
         clockOffset=layout.widgetTop-pt.y;
         // Older profiles only stored free travel. Preserve their first
         // displayed position before tracking content and display sizes separately.
@@ -1345,7 +1367,9 @@ void GuiRequestRedraw()
 
     int wantW{},wantH{};
     desiredSize(wantW,wantH);
-    if (!dragging && (wantW!=requested.cx || wantH!=requested.cy || requestedClock!=ClockWidget::position()))
+    const bool clockChanged=requestedClock!=ClockWidget::position() ||
+        (gS.showClock && requestedClockSize!=gS.clockSize);
+    if (!dragging && (wantW!=requested.cx || wantH!=requested.cy || clockChanged))
         ApplyWidgetRect(gGui->hwndWidget);
     ApplyWidgetRegion(gGui->hwndWidget);
     if (!hidden) RenderWidget(gGui->hwndWidget);
