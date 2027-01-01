@@ -13,6 +13,9 @@ namespace {
 constexpr GUID balanced{0x381b4222,0xf694,0x41f0,{0x96,0x85,0xff,0x5b,0xb2,0x60,0xdf,0x2e}};
 constexpr GUID ultimate{0xe9a42b02,0xd5df,0x448d,{0xaa,0x00,0x03,0xf1,0x47,0x49,0xeb,0x61}};
 
+// All installations use the same destination, even across Windows profiles.
+constexpr GUID provisioned{0x01a2d208,0x3830,0x787a,{0xba,0xd2,0x1c,0xea,0xde,0xa1,0x90,0x9a}};
+
 bool readPlan(GUID& id) {
     GUID* current{};
     if (PowerGetActiveScheme(nullptr,&current)!=ERROR_SUCCESS || !current) return false;
@@ -21,30 +24,46 @@ bool readPlan(GUID& id) {
     return id!=GUID{};
 }
 
-// Windows assigns a new GUID to a copy of the Ultimate Performance template.
-// Never pick arbitrarily between copies or create a new plan at game launch.
-bool findPlans(GUID& target) {
+enum class Plans { Ready, Missing, Unavailable };
+
+bool planName(const GUID& id,std::wstring& result) {
+    wchar_t name[512]{};
+    DWORD bytes=sizeof name;
+    if (PowerReadFriendlyName(nullptr,&id,nullptr,nullptr,reinterpret_cast<UCHAR*>(name),&bytes)
+        !=ERROR_SUCCESS || !bytes || bytes>sizeof name || !*name || !wmemchr(name,0,_countof(name)))
+        return false;
+    result=name;
+    return true;
+}
+
+// Only a complete, unambiguous inventory can establish that a plan is missing.
+Plans findPlans(GUID& target) {
     bool foundBalanced=false;
     target={};
+    std::wstring localized;
+    planName(ultimate,localized);
     for (DWORD i=0;i<1024;++i) {
         GUID id{};
         DWORD bytes=sizeof id;
         const DWORD status=PowerEnumerate(nullptr,nullptr,nullptr,ACCESS_SCHEME,i,
             reinterpret_cast<UCHAR*>(&id),&bytes);
-        if (status==ERROR_NO_MORE_ITEMS) return foundBalanced && target!=GUID{};
-        if (status!=ERROR_SUCCESS || bytes!=sizeof id) return false;
-        if (id==balanced) { foundBalanced=true; continue; }
-        wchar_t name[512]{};
-        bytes=sizeof name;
-        if (PowerReadFriendlyName(nullptr,&id,nullptr,nullptr,reinterpret_cast<UCHAR*>(name),&bytes)
-            !=ERROR_SUCCESS || bytes>sizeof name || !wmemchr(name,0,_countof(name))) return false;
-        if (id==ultimate || !_wcsicmp(name,L"Ultimative Leistung") ||
-            !_wcsicmp(name,L"Ultimate Performance")) {
-            if (target!=GUID{}) return false;
-            target=id;
+        if (status==ERROR_NO_MORE_ITEMS) {
+            if (!foundBalanced) return Plans::Unavailable;
+            return target==GUID{} ? Plans::Missing : Plans::Ready;
         }
+        if (status!=ERROR_SUCCESS || bytes!=sizeof id || id==GUID{}) return Plans::Unavailable;
+        if (id==balanced) { foundBalanced=true; continue; }
+        if (id!=ultimate && id!=provisioned) {
+            std::wstring name;
+            if (!planName(id,name)) return Plans::Unavailable;
+            if (_wcsicmp(name.c_str(),L"Ultimative Leistung") &&
+                _wcsicmp(name.c_str(),L"Ultimate Performance") &&
+                _wcsicmp(name.c_str(),localized.c_str())) continue;
+        }
+        if (target!=GUID{}) return Plans::Unavailable;
+        target=id;
     }
-    return false;
+    return Plans::Unavailable;
 }
 
 bool onAC() {
@@ -113,6 +132,50 @@ struct Lease {
         if (mutex) CloseHandle(mutex);
     }
 };
+
+// Reserve the attempt before starting powercfg. This marker outlives the
+// recovery journal, including after a timeout, crash or manual plan deletion.
+bool reserveAttempt(const Lease& lease) {
+    const auto path=lease.file+L".ultimate-once";
+    HANDLE file=CreateFileW(path.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_FLAG_WRITE_THROUGH,nullptr);
+    if (file==INVALID_HANDLE_VALUE) return false;
+    DWORD bytes{};
+    const bool saved=WriteFile(file,&provisioned,sizeof provisioned,&bytes,nullptr) &&
+        bytes==sizeof provisioned && FlushFileBuffers(file);
+    return CloseHandle(file) && saved;
+}
+
+bool createUltimate(const Lease& lease) {
+    wchar_t system[MAX_PATH]{},source[39]{},dest[39]{};
+    const UINT length=GetSystemDirectoryW(system,_countof(system));
+    if (!length || length>=_countof(system) ||
+        StringFromGUID2(ultimate,source,_countof(source))!=39 ||
+        StringFromGUID2(provisioned,dest,_countof(dest))!=39) return false;
+    const auto exe=std::wstring(system)+L"\\powercfg.exe";
+    // powercfg accepts bare GUIDs. Omitting the destination generates a random ID.
+    auto args=L"\""+exe+L"\" /duplicatescheme "+std::wstring(source+1,36)+L" "+std::wstring(dest+1,36);
+    STARTUPINFOW si{};
+    si.cb=sizeof si;
+    PROCESS_INFORMATION process{};
+    if (!reserveAttempt(lease) || !CreateProcessW(exe.c_str(),args.data(),nullptr,nullptr,FALSE,
+        CREATE_NO_WINDOW,nullptr,system,&si,&process)) return false;
+    CloseHandle(process.hThread);
+    DWORD code{};
+    const bool success=WaitForSingleObject(process.hProcess,8000)==WAIT_OBJECT_0 &&
+        GetExitCodeProcess(process.hProcess,&code) && code==0;
+    CloseHandle(process.hProcess);
+    return success;
+}
+
+// The global plan lock covers discovery, optional creation and verification.
+Result ensureUltimate(const Lease& lease,GUID& target) {
+    const auto plans=findPlans(target);
+    if (plans==Plans::Ready) return Result::NoChange;
+    if (plans!=Plans::Missing) return Result::Unavailable;
+    if (!createUltimate(lease) || findPlans(target)!=Plans::Ready || target!=provisioned)
+        return Result::ProvisionFailed;
+    return Result::NoChange;
+}
 
 enum class Phase : DWORD { Intent=1, Applied, Done, Override };
 struct Record {
@@ -215,10 +278,12 @@ Result Run(HANDLE stop,HANDLE widget,HANDLE game,HANDLE confirmed) {
     if (!recoveryAvailable()) return Result::StartupRequired;
     Record r{};
     FILETIME end{},kernel{},user{};
-    if (!findPlans(r.target)) return Result::Unavailable;
     if (!(r.pid=GetProcessId(game)) || !GetProcessTimes(game,&r.birth,&end,&kernel,&user) ||
         FAILED(CoCreateGuid(&r.session)) || !readPlan(r.original)) return Result::Failed;
     HANDLE handles[]={stop,widget,game};
+    if (WaitForMultipleObjects(3,handles,FALSE,0)!=WAIT_TIMEOUT) return Result::Cancelled;
+    const auto available=ensureUltimate(lease,r.target);
+    if (available!=Result::NoChange) return available;
     r.observed=r.original;
     if (!save(lease,r)) return Result::Pending;
     GUID now{};

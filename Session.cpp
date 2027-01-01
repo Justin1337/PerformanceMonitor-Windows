@@ -461,7 +461,8 @@ bool reportPower(PowerResult result) {
     c.changed = result == PowerResult::Changed;
     switch (result) {
     case PowerResult::Restored: c.status = L"Balanced restored"; break;
-    case PowerResult::Unavailable: c.status = L"Ultimate Performance unavailable"; break;
+    case PowerResult::Unavailable: c.status = L"Check Balanced and Ultimate Performance plans"; break;
+    case PowerResult::ProvisionFailed: c.status = L"Automatic setup unavailable · add Ultimate Performance manually"; break;
     case PowerResult::Blocked: c.status = L"Power plan recovery pending · lock unavailable"; break;
     case PowerResult::Pending: c.status = L"Power plan recovery pending · check permissions and retry"; break;
     case PowerResult::Changed: c.status = L"Power plan changed externally · selection preserved"; break;
@@ -489,7 +490,7 @@ PowerResult recoverPlan() {
 
 PowerResult powerExit(DWORD code) {
     const auto status = code >= static_cast<DWORD>(PowerResult::Restored) &&
-        code <= static_cast<DWORD>(PowerResult::StartupRequired)
+        code <= static_cast<DWORD>(PowerResult::ProvisionFailed)
         ? static_cast<PowerResult>(code) : PowerResult::Failed;
     if (status == PowerResult::Blocked || status == PowerResult::Pending) return status;
     // A terminated process can have an ordinary exit code. Check the journal

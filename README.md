@@ -66,9 +66,11 @@ The picker reads local Steam, Epic Games, GOG and Ubisoft Connect installation r
 
 To opt in, enable **Settings → Behavior → Start with Windows**, then right-click the widget and check **Gaming mode → Ultimate Performance**. Turn on Auto. The existing startup entry allows recovery at the next sign-in if both the widget and its recovery process stop unexpectedly.
 
-- On AC power, the widget switches to the existing Windows **Ultimate Performance** plan when a selected game starts. It also detects a game already running when you enable Auto. Switching to another window keeps the plan active.
+- On AC power, the widget switches to the Windows **Ultimate Performance** plan when a selected game starts. It also detects a game already running when you enable Auto. Switching to another window keeps the plan active.
 - Ending the game, turning off Auto, clearing **Ultimate Performance**, exiting the widget or unplugging AC power returns Windows to **Balanced**. A plan you select manually during play takes precedence. Closing one of two running games may briefly restore Balanced while the widget detects the remaining game.
-- The widget requires a local console session, the Balanced plan and one identifiable Ultimate Performance plan. It recognizes the built-in ID and copies named **Ultimate Performance** or **Ultimative Leistung**. It never creates or deletes plans. Check the Gaming menu for status and **Retry recovery** if a change remains unresolved.
+- The widget requires a local console session and the Balanced plan. It reuses Ultimate Performance by its built-in ID, its widget-assigned ID or its name in English, German or the language reported by Windows for the template. An incomplete list or multiple matches prevent both setup and switching.
+- If Ultimate Performance is missing, the widget makes **one setup attempt per local Windows profile** when a selected game needs it. It asks Windows to copy the built-in template to a fixed ID, then checks the result before switching. It never deletes a plan. Enabling Auto while idle leaves the current plan in place.
+- If Windows blocks setup or you later remove the copy, add Ultimate Performance manually before the next game. Restarting or updating the widget does not repeat setup. Check the Gaming menu for status. **Retry recovery** restores an interrupted change.
 
 ### Adaptive game priority
 
@@ -89,7 +91,7 @@ If Windows protects the installation folder, open **Releases**, exit the widget 
 | Location | Contents |
 | --- | --- |
 | `%APPDATA%\MonitoringWidget` | Widget settings, selected games, exclusions and Auto preference |
-| `%LOCALAPPDATA%\MonitoringWidget` | Priority and power plan recovery data |
+| `%LOCALAPPDATA%\MonitoringWidget` | Priority and power plan recovery data and the one-time setup marker |
 | `%LOCALAPPDATA%\MonitoringWidget-Update-<architecture>` | Downloaded update files |
 
 Game discovery and sensor sampling run locally. Update requests do not include the list of games or sensor readings.
@@ -107,7 +109,7 @@ Each command rebuilds the solution and verifies the output's product information
 
 ### Maintainer packaging
 
-After verifying both Release builds, run `.\scripts\Package.ps1 -Tag v1.3.3 -SigningThumbprint $thumbprint` with the tag matching `Version.h`. The signing certificate must be in the current user's Windows certificate store and match the public key in `UpdateKey.h`. The script packages the existing binaries with a signed manifest for each architecture under `artifacts\<tag>`. Publish all six files together as a stable release.
+After verifying both Release builds, run `.\scripts\Package.ps1 -Tag v1.3.4 -SigningThumbprint $thumbprint` with the tag matching `Version.h`. The signing certificate must be in the current user's Windows certificate store and match the public key in `UpdateKey.h`. The script packages the existing binaries with a signed manifest for each architecture under `artifacts\<tag>`. Publish all six files together as a stable release.
 
 ## License
 

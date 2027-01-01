@@ -5,7 +5,7 @@
 namespace PlanOperation {
 enum class Result : DWORD {
     Restored=80, Unavailable, Blocked, Failed, Pending, Changed, NoChange,
-    Cancelled, OnBattery, StartupRequired
+    Cancelled, OnBattery, StartupRequired, ProvisionFailed
 };
 Result Run(HANDLE stop,HANDLE widget,HANDLE game,HANDLE confirmed);
 Result Recover();
