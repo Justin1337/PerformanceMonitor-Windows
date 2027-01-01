@@ -1,6 +1,6 @@
 # Performance Monitor for Windows
 
-A small native Windows widget for CPU, memory, GPU, disk, network and temperature readings. Keep it on a second screen, choose the metrics you want and choose which games use Gaming mode.
+A small native Windows widget for CPU, memory, GPU, disk, network and GPU temperature. Keep it on a second screen, choose the metrics you want and choose which games use Gaming mode.
 
 [Download the latest release](https://github.com/Justin1337/PerformanceMonitor-Windows/releases/latest)
 
@@ -45,13 +45,9 @@ Under **Appearance → Colors**, choose **Buttons** to set the color of active s
 
 Drag the widget to the desired display. It remembers its location relative to the monitor and adjusts when the available desktop changes. Settings opens beside the widget or above or below it when space is limited. The panel stays in place while you change metrics, graphs, layout or colors. Close and reopen it to position it next to the widget again. **Hide widget** keeps the app in the notification area. Choose **Exit** to stop it.
 
-## Temperature readings
+## GPU temperature
 
-Turn on **CPU temperature** in **Settings → Metrics**. The widget queries Windows directly for a CPU sensor or a thermal zone explicitly named for the processor. A firmware zone can differ from the CPU package or individual core temperatures. When several matching sensors use the same source, the widget displays the warmest reading.
-
-A dash means Windows has no usable reading. Some PCs expose only unnamed motherboard zones or sensor descriptions without live values. The widget skips those entries and retries automatically. It runs without a separate monitoring app and installs no drivers or services.
-
-GPU temperature requires a matching NVIDIA device and NVML in the Windows system directory.
+Enable **GPU temperature** under **Settings → Metrics**. The widget uses NVML from the Windows system directory on supported NVIDIA devices. A dash indicates an unavailable reading. The widget installs no drivers or services.
 
 ## Gaming mode
 
@@ -111,7 +107,7 @@ Each command rebuilds the solution and verifies the output's product information
 
 ### Maintainer packaging
 
-After verifying both Release builds, run `.\scripts\Package.ps1 -Tag v1.3.2 -SigningThumbprint $thumbprint` with the tag matching `Version.h`. The signing certificate must be in the current user's Windows certificate store and match the public key in `UpdateKey.h`. The script packages the existing binaries with a signed manifest for each architecture under `artifacts\<tag>`. Publish all six files together as a stable release.
+After verifying both Release builds, run `.\scripts\Package.ps1 -Tag v1.3.3 -SigningThumbprint $thumbprint` with the tag matching `Version.h`. The signing certificate must be in the current user's Windows certificate store and match the public key in `UpdateKey.h`. The script packages the existing binaries with a signed manifest for each architecture under `artifacts\<tag>`. Publish all six files together as a stable release.
 
 ## License
 

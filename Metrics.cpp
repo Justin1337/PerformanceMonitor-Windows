@@ -1,7 +1,6 @@
 #include "Metrics.h"
 #include "Config.h"
 #include "SystemProfile.h"
-#include "CpuTemperature.h"
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
@@ -525,7 +524,7 @@ namespace
 
     // The UI owns the ring buffers. A bounded queue transfers immutable samples
     // from the worker to the UI.
-    Ring histories[7];
+    Ring histories[kMetricCount];
     std::mutex gate;
     std::condition_variable signal;
     std::thread worker;
@@ -537,7 +536,6 @@ namespace
     void Run()
     {
         std::unique_ptr<Sampler> sampler;
-        CpuTemperature::Reader cpuTemperature;
         unsigned active = 0;
         std::unique_lock<std::mutex> lock(gate);
         while (!stopping)
@@ -554,7 +552,6 @@ namespace
                 active = requested;
                 sample = sampler->Read(cfg);
                 if (sample.seconds < 0) { sample.seconds = 0; sampler.reset(); }
-                else sample.cpuTemp = cpuTemperature.sample((cfg.enabled & MET_CPU_TEMP) != 0, cfg.ms);
             }
             catch (...)
             {
@@ -572,17 +569,16 @@ namespace
         }
     }
 
-    Options SettingsFor(bool economy, DWORD gamePid, bool visible = true)
+    Options SettingsFor(bool economy, DWORD gamePid)
     {
         // Maintain game sampling for the 30-second window even at low widget refresh rates.
-        const auto enabled = visible && !economy ? gMetricEnabled : gMetricEnabled & ~MET_CPU_TEMP;
-        return { enabled, economy ? 3000 : std::clamp(gS.updateMs, 250, gamePid ? 1000 : 30000),
+        return { gMetricEnabled, economy ? 3000 : std::clamp(gS.updateMs, 250, gamePid ? 1000 : 30000),
                  economy, gamePid };
     }
 
     void Record(const MetricsSnapshot& s)
     {
-        const float values[] = { s.cpu, s.ram, s.gpu, s.disk, s.net, s.temp, s.cpuTemp };
+        const float values[] = { s.cpu, s.ram, s.gpu, s.disk, s.net, s.temp };
         static_assert(_countof(values) == _countof(histories));
         gMetricAvail = 0;
         for (size_t i = 0; i < _countof(values); ++i)
@@ -655,9 +651,9 @@ void MetricsReset()
     signal.notify_one();
 }
 
-bool TickMetrics(MetricsSnapshot& out, bool economy, DWORD gamePid, bool visible)
+bool TickMetrics(MetricsSnapshot& out, bool economy, DWORD gamePid)
 {
-    const auto request = SettingsFor(economy, gamePid, visible);
+    const auto request = SettingsFor(economy, gamePid);
     std::lock_guard<std::mutex> lock(gate);
     if (request != options)
     {

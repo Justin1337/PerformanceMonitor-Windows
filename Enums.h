@@ -23,10 +23,11 @@ enum MetricBit : uint32_t {
     MET_DISK = 1u << 3,
     MET_NET = 1u << 4,
     MET_TEMP = 1u << 5,
-    MET_CPU_TEMP = 1u << 6,
 };
 inline constexpr uint32_t kAllMetrics =
-    MET_CPU | MET_RAM | MET_GPU | MET_DISK | MET_NET | MET_TEMP | MET_CPU_TEMP;
+    MET_CPU | MET_RAM | MET_GPU | MET_DISK | MET_NET | MET_TEMP;
+inline constexpr int kMetricCount = 6;
+static_assert(kAllMetrics == (1u << kMetricCount) - 1);
 
 // Tray menu
 enum TrayMenuId : int {
@@ -49,7 +50,6 @@ enum CtrlId : int
     IDC_CHK_DISK = 3004,
     IDC_CHK_NET = 3005,
     IDC_CHK_TEMP = 3006,
-    IDC_CHK_CPU_TEMP = 3007,
 
     // Graph enable per metric
     IDC_G_CPU = 3011,
@@ -58,7 +58,6 @@ enum CtrlId : int
     IDC_G_DISK = 3014,
     IDC_G_NET = 3015,
     IDC_G_TEMP = 3016,
-    IDC_G_CPU_TEMP = 3017,
 
     // Layout
     IDC_RAD_VERT = 3021,

@@ -151,10 +151,13 @@ void LoadSettings()
     gS.layout = (LayoutMode)ClampInt(ReadIniInt(ini, sec, L"layout", 0), 0, 1);
     gS.cornerRadiusPx = ClampInt(ReadIniInt(ini, sec, L"cornerRadiusPx", 0), 0, 60);
 
-    gMetricEnabled = ReadIniInt(ini, sec, L"metricEnabled", int(gMetricEnabled)) & kAllMetrics;
+    const auto savedMetrics = uint32_t(ReadIniInt(ini, sec, L"metricEnabled", int(gMetricEnabled)));
+    gMetricEnabled = savedMetrics & kAllMetrics;
     gMetricGraphs = ReadIniInt(ini, sec, L"metricGraphs", int(gMetricGraphs & gMetricEnabled)) & kAllMetrics;
     // Older versions allowed an explicit graph selection on a hidden metric.
     gMetricEnabled |= gMetricGraphs;
+    // Keep the widget usable if a profile only selected a retired reading.
+    if (!gMetricEnabled && (savedMetrics & ~kAllMetrics)) gMetricEnabled = MET_CPU;
 
     // Fonts
     {

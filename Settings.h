@@ -34,10 +34,13 @@ constexpr int panelWidth=456,panelHeight=526;
 inline Theme t;
 inline int page=pageMetrics;
 inline bool placing{},startEnabled{},startupFolder{};
-constexpr int checks[]={IDC_CHK_CPU,IDC_CHK_RAM,IDC_CHK_GPU,IDC_CHK_DISK,IDC_CHK_NET,IDC_CHK_TEMP,IDC_CHK_CPU_TEMP};
-constexpr int charts[]={IDC_G_CPU,IDC_G_RAM,IDC_G_GPU,IDC_G_DISK,IDC_G_NET,IDC_G_TEMP,IDC_G_CPU_TEMP};
-constexpr int bits[]={MET_CPU,MET_RAM,MET_GPU,MET_DISK,MET_NET,MET_TEMP,MET_CPU_TEMP};
-constexpr const wchar_t* metrics[]={L"CPU usage",L"Memory",L"GPU usage",L"Disk activity",L"Network",L"GPU temperature",L"CPU temperature"};
+constexpr int checks[]={IDC_CHK_CPU,IDC_CHK_RAM,IDC_CHK_GPU,IDC_CHK_DISK,IDC_CHK_NET,IDC_CHK_TEMP};
+constexpr int charts[]={IDC_G_CPU,IDC_G_RAM,IDC_G_GPU,IDC_G_DISK,IDC_G_NET,IDC_G_TEMP};
+constexpr int bits[]={MET_CPU,MET_RAM,MET_GPU,MET_DISK,MET_NET,MET_TEMP};
+constexpr const wchar_t* metrics[]={L"CPU usage",L"Memory",L"GPU usage",L"Disk activity",L"Network",L"GPU temperature"};
+static_assert(_countof(checks)==kMetricCount && _countof(charts)==kMetricCount &&
+              _countof(bits)==kMetricCount && _countof(metrics)==kMetricCount);
+constexpr int metricRow=52;
 constexpr int styles[]={IDC_BTN_BGCOL,IDC_BTN_TEXTCOL,IDC_BTN_GRAPHCOL,warnColor,IDC_BTN_FONT_MAIN,IDC_BTN_FONT_GRAPH};
 constexpr int sliders[]={IDC_SLD_BG_ALPHA,IDC_SLD_TEXT_ALPHA,IDC_SLD_GRAPH_ALPHA,IDC_SLD_RADIUS};
 constexpr int options[]={IDC_CHK_TOPMOST,IDC_CHK_DRAGMOVE,IDM_AUTO_SIZE,IDM_GAME_BUTTON,IDC_BTN_AUTOSTART};
@@ -77,7 +80,7 @@ inline bool checked(int id) {
     if(isMode(id)) return id==modeFirst+gS.colorMode;
     if(isPalette(id)) return id==paletteFirst+gS.palette;
     if(isTab(id)) return id==page;
-    for(int i=0;i<7;++i) {
+    for(int i=0;i<kMetricCount;++i) {
         if(id==checks[i]) return (gMetricEnabled&bits[i])!=0;
         if(id==charts[i]) return (gMetricGraphs&bits[i])!=0;
     }
@@ -104,9 +107,9 @@ inline void layout(HWND h) {
     t.move(h,greenGraphs,295,188,139,34,page==pageThemes);
     t.move(h,matchValueFont,235,394,183,21,page==pageStyle);
     for(int i=0;i<6;++i) t.move(h,paletteFirst+order[i],22+140*(i%3),225+119*(i/3),132,110,page==pageThemes);
-    for(int i=0;i<7;++i) {
-        t.move(h,checks[i],245,135+45*i,64,40,page==pageMetrics);
-        t.move(h,charts[i],337,135+45*i,64,40,page==pageMetrics);
+    for(int i=0;i<kMetricCount;++i) {
+        t.move(h,checks[i],245,139+metricRow*i,64,40,page==pageMetrics);
+        t.move(h,charts[i],337,139+metricRow*i,64,40,page==pageMetrics);
     }
     for(int i=0;i<4;++i) {
         t.move(h,styles[i],34+i*99,134,91,36,page==pageStyle);
@@ -200,10 +203,10 @@ inline void paint(HWND h,HDC dc) {
         label(L"Metric",39,101,176,26,t.small,t.dim);
         label(L"Show",245,101,64,26,t.small,t.dim,DT_CENTER);
         label(L"Graph",337,101,64,26,t.small,t.dim,DT_CENTER);
-        card(133,316);
-        for(int i=0;i<7;++i){
-            if(i) line(133+i*45);
-            label(metrics[i],40,134+45*i,194,44,t.body,t.fg);
+        card(133,metricRow*kMetricCount+1);
+        for(int i=0;i<kMetricCount;++i){
+            if(i) line(133+i*metricRow);
+            label(metrics[i],40,134+metricRow*i,194,metricRow-1,t.body,t.fg);
         }
     } else if(page==pageThemes) {
         label(L"Mode",24,103,400,27,t.bold,t.fg);
@@ -228,10 +231,7 @@ inline void paint(HWND h,HDC dc) {
             } else label(behaviors[i],40,199+i*51,290,50,t.body,t.fg);
         }
     }
-    if (page==pageMetrics && (gMetricEnabled & MET_CPU_TEMP) && !(gMetricAvail & MET_CPU_TEMP)) {
-        label(L"Windows reports no CPU temperature.",24,469,296,22,t.small,t.dim);
-        label(L"The widget checks again automatically.",24,489,299,22,t.small,t.dim);
-    } else if(page==pageThemes) {
+    if(page==pageThemes) {
         const wchar_t* first=t.high ? L"Windows high contrast is active." :
             gS.palette==Palette::Custom ? L"Custom keeps your widget colors." :
             gS.palette==Palette::Desktop ? (pending.valid()?L"Reading desktop colors…":
@@ -402,7 +402,7 @@ inline void create(HWND h) {
     for(int i=0;i<3;++i) SetWindowSubclass(button(h,modeFirst+i,modes[i]),toggleProc,modeFirst+i,0);
     SetWindowSubclass(button(h,greenGraphs,L"Green graphs"),toggleProc,greenGraphs,0);
     for(int i:order) SetWindowSubclass(button(h,paletteFirst+i,names[i]),toggleProc,paletteFirst+i,0);
-    for(int i=0;i<7;++i) {
+    for(int i=0;i<kMetricCount;++i) {
         button(h,checks[i],(std::wstring(L"Show ")+metrics[i]).c_str());
         button(h,charts[i],(std::wstring(L"Graph ")+metrics[i]).c_str());
     }
@@ -486,7 +486,7 @@ inline void command(HWND h,int id) {
             gS.matchValueFont=false;
         }
     }
-    for(int i=0;i<7;++i) {
+    for(int i=0;i<kMetricCount;++i) {
         if(id==checks[i]) {
             gMetricEnabled^=bits[i];
             gMetricGraphs&=gMetricEnabled;

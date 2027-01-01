@@ -32,7 +32,6 @@ static int CountEnabledMetrics()
     if (gMetricEnabled & MET_DISK) n++;
     if (gMetricEnabled & MET_NET) n++;
     if (gMetricEnabled & MET_TEMP) n++;
-    if (gMetricEnabled & MET_CPU_TEMP) n++;
     if (n <= 0) n = 1;
     return n;
 }
@@ -477,9 +476,9 @@ static void RenderWidget(HWND hwnd)
     Item items[] = {
         { MET_CPU, L"CPU", gSnap.cpu }, { MET_RAM, L"RAM", gSnap.ram },
         { MET_GPU, L"GPU 3D", gSnap.gpu }, { MET_DISK, L"Disk", gSnap.disk },
-        { MET_NET, L"NET", gSnap.net }, { MET_TEMP, L"GPU temp", gSnap.temp },
-        { MET_CPU_TEMP, L"CPU temp", gSnap.cpuTemp }
+        { MET_NET, L"NET", gSnap.net }, { MET_TEMP, L"GPU temp", gSnap.temp }
     };
+    static_assert(_countof(items)==kMetricCount);
 
     const int enabledCount = CountEnabledMetrics();
     const float scale = WidgetDpi()/96.f;
@@ -503,7 +502,7 @@ static void RenderWidget(HWND hwnd)
             if (it.bit == MET_NET && std::isfinite(gSnap.rxMbps) && std::isfinite(gSnap.txMbps))
                 swprintf_s(buf, L"↓ %.1f  ↑ %.1f Mbit/s", gSnap.rxMbps, gSnap.txMbps);
             else if (!std::isfinite(it.val)) swprintf_s(buf,L"%s  –", it.label);
-            else swprintf_s(buf, (it.bit & (MET_TEMP|MET_CPU_TEMP)) ? L"%s  %.0f °C" : L"%s  %.0f %%", it.label, it.val);
+            else swprintf_s(buf, (it.bit==MET_TEMP) ? L"%s  %.0f °C" : L"%s  %.0f %%", it.label, it.val);
 
             const bool wantGraph = (gMetricGraphs & it.bit) != 0;
             const int inset = horizontal ? std::min(labelPad,cellW/16) : labelPad;
@@ -523,14 +522,13 @@ static void RenderWidget(HWND hwnd)
                 Gdiplus::RectF size{};
                 g.MeasureString(buf,-1,font,Gdiplus::PointF(0.f,0.f),&size);
                 if (size.Width > textW) {
-                    const auto name = it.bit==MET_CPU_TEMP ? L"CPU" :
-                        (it.bit & (MET_GPU|MET_TEMP)) ? L"GPU" : it.label;
+                    const auto name = (it.bit & (MET_GPU|MET_TEMP)) ? L"GPU" : it.label;
                     if (it.bit==MET_NET && std::isfinite(gSnap.rxMbps) && std::isfinite(gSnap.txMbps))
                         swprintf_s(buf,L"↓%.1f ↑%.1f Mbit/s",gSnap.rxMbps,gSnap.txMbps);
                     else if (!std::isfinite(it.val))
-                        swprintf_s(buf,L"%s –%s",name,(it.bit & (MET_TEMP|MET_CPU_TEMP)) ? L"°C" : L"");
+                        swprintf_s(buf,L"%s –%s",name,(it.bit==MET_TEMP) ? L"°C" : L"");
                     else swprintf_s(buf,L"%s %.0f%s",name,it.val,
-                        (it.bit & (MET_TEMP|MET_CPU_TEMP)) ? L"°C" : L"%");
+                        (it.bit==MET_TEMP) ? L"°C" : L"%");
                 }
             }
             g.DrawString(buf,-1,font,rText,&format,&brText);
@@ -544,7 +542,7 @@ static void RenderWidget(HWND hwnd)
                     textW-2*margin,band-2*margin)
                 : Gdiplus::RectF(float(x+cellW-graphW),float(y)+margin,
                     float(graphW),rowH-2*margin);
-            const float ceiling=(it.bit & (MET_TEMP|MET_CPU_TEMP)) ? 150.f : 100.f;
+            const float ceiling=(it.bit==MET_TEMP) ? 150.f : 100.f;
             DrawSparkline(g,*history,box,Palette::active.graph,aGraph,scale,ceiling);
         };
 
@@ -859,10 +857,7 @@ static LRESULT CALLBACK WidgetProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
         }
         if (wParam == kTimerId && !closing) {
             const bool economy=hidden && !Gaming::Running() && !(Gaming::AutoEnabled() && Gaming::Pid());
-            const bool hadCpuTemp=(gMetricAvail & MET_CPU_TEMP)!=0;
-            const bool fresh=TickMetrics(gSnap,economy,Gaming::Pid(),!hidden);
-            if (hadCpuTemp!=((gMetricAvail & MET_CPU_TEMP)!=0) && gGui && IsWindowVisible(gGui->hwndSettings))
-                InvalidateRect(gGui->hwndSettings,nullptr,FALSE);
+            const bool fresh=TickMetrics(gSnap,economy,Gaming::Pid());
             Gaming::Tick(hwnd,gSnap,fresh);
             Update::Tick(hwnd,Gaming::Blocked());
             if (!hidden && fresh) GuiRequestRedraw();

@@ -14,7 +14,6 @@
     <ClInclude Include="Gui.h" />
     <ClInclude Include="WidgetPlacement.h" />
     <ClInclude Include="Diagnosis.h" />
-    <ClInclude Include="CpuTemperature.h" />
     <ClInclude Include="Modern.h" />
     <ClInclude Include="DesktopColor.h" />
     <ClInclude Include="Palette.h" />

@@ -18,7 +18,6 @@ struct MetricsSnapshot
     float disk = kMissingMetric;         // PDH, busiest drive (%)
     float net = kMissingMetric;          // NetIO2, greater of receive and transmit utilization (%)
     float temp = kMissingMetric;         // NVML, selected GPU temperature (°C)
-    float cpuTemp = kMissingMetric;      // CPU sensor or CPU thermal zone (°C)
     float rxMbps = kMissingMetric, txMbps = kMissingMetric; // NetIO2, Mbit/s
     float busiestGpu = kMissingMetric;   // PDH, busiest GPU engine of any type (%)
     float dedicatedMiB = kMissingMetric, sharedMiB = kMissingMetric; // PDH, adapter memory usage
@@ -39,7 +38,7 @@ extern uint32_t gMetricAvail;
 void MetricsInit();
 void MetricsShutdown();
 void MetricsReset(); // Clear delta baselines after standby or a session change.
-bool TickMetrics(MetricsSnapshot& out, bool economy = false, DWORD gamePid = 0, bool visible = true);
+bool TickMetrics(MetricsSnapshot& out, bool economy = false, DWORD gamePid = 0);
 bool GpuIsAvailable();
 
 inline constexpr int kHistN = 40;
