@@ -58,6 +58,7 @@ struct Settings
     LayoutMode layout = LayoutMode::Vertical;
     bool showClock = false;
     int clockWeight = 0;
+    int clockSize = 85; // Percentage of the original time size.
     ClockPosition clockPosition = ClockPosition::Above;
 
     void SetDefaultFonts();

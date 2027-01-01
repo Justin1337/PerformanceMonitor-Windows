@@ -35,9 +35,12 @@ With **Horizontal** layout, each graph sits below its reading. With **Vertical**
 
 ![Clock above the vertical widget with a sample date and time](docs/images/widget-clock.png)
 
-In **Settings → Behavior**, turn on **Show clock**. Choose **Above** or **Below** to show the clock on that side. The switch remembers the selected side when you hide the clock. The date and time use the **Value font** family and italic setting from **Appearance**. Drag **Time weight** to adjust the digits from Light to Black without changing the date or the metric fonts. You can also right-click either widget and choose **Clock**. A separate panel shows the local date in your Windows regional format and the time in 24-hour format. It follows the widget when moved and uses the same colors, opacity and corners.
+Turn on **Show clock** in **Settings → Behavior**. Choose **Above** or **Below** there or right-click either panel and open **Clock**. The clock follows the widget and uses its colors, opacity, corners and **Value font** family and italic setting. It shows the local time in 24-hour format and the date in your Windows regional format.
 
-If there is too little space on the selected side, the clock uses the other side on the same display. It returns to your preferred side when space is available. Choose **Clock → Off** to hide it. The clock starts off by default.
+- **Time size** scales the digits from 40% to 120%. It starts at 85%. Select 100% for the size used in 1.3.6. Wide digits are fitted to the available space.
+- **Time weight** ranges from Light to Black. Both sliders leave the date, panel size and metric text unchanged.
+
+Near a screen edge, the metrics panel moves just far enough to keep the clock on the selected side. Choose **Clock → Off** to restore the saved widget position. The clock starts off and remembers your chosen side when hidden. If both panels cannot fit even with a shorter clock, only the metrics panel is shown until space becomes available.
 
 ### Themes and colors
 
@@ -119,7 +122,7 @@ Each command rebuilds the solution and verifies the output's product information
 
 ### Maintainer packaging
 
-After verifying both Release builds, run `.\scripts\Package.ps1 -Tag v1.3.6 -SigningThumbprint $thumbprint` with the tag matching `Version.h`. The signing certificate must be in the current user's Windows certificate store and match the public key in `UpdateKey.h`. The script packages the existing binaries with a signed manifest for each architecture under `artifacts\<tag>`. Publish all six files together as a stable release.
+After verifying both Release builds, run `.\scripts\Package.ps1 -Tag v1.3.7 -SigningThumbprint $thumbprint` with the tag matching `Version.h`. The signing certificate must be in the current user's Windows certificate store and match the public key in `UpdateKey.h`. The script packages the existing binaries with a signed manifest for each architecture under `artifacts\<tag>`. Publish all six files together as a stable release.
 
 ## License
 

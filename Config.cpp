@@ -148,6 +148,7 @@ void LoadSettings()
     gS.draggable = ReadIniInt(ini, sec, L"draggable", 1) != 0;
     gS.dragMoveEnable = ReadIniInt(ini, sec, L"dragMoveEnable", 0) != 0;
 
+    gS.clockSize = ClampInt(ReadIniInt(ini, sec, L"clockSize", 85), 40, 120);
     gS.clockWeight = ClampInt(ReadIniInt(ini, sec, L"clockWeight", 0), 0, 5);
     gS.showClock = ReadIniInt(ini, sec, L"showClock", 0) != 0;
     gS.clockPosition = ReadIniInt(ini, sec, L"clockPosition", 1) == 2 ? ClockPosition::Below : ClockPosition::Above;
@@ -224,6 +225,7 @@ void SaveSettings()
 
     WriteIniInt(ini, sec, L"layout", (int)gS.layout);
     WriteIniInt(ini, sec, L"clockWeight", gS.clockWeight);
+    WriteIniInt(ini, sec, L"clockSize", gS.clockSize);
     WriteIniInt(ini, sec, L"showClock", gS.showClock ? 1 : 0);
     WriteIniInt(ini, sec, L"clockPosition", static_cast<int>(gS.clockPosition));
 
