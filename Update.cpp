@@ -836,15 +836,33 @@ int helper(HANDLE parent, HANDLE staged, HANDLE consent, const Str& tag, const S
         DWORD code{};
         require(GetExitCodeProcess(parent, &code) && !code, L"The widget did not close normally.");
         auto line = winrt::to_string(L"LM1\n" + hex(sha(original)) + L"\n" + expected + L"\n" + tag + L"\n");
-        writeNew(journal, Bytes(line.begin(), line.end()));
+        const Bytes record(line.begin(), line.end());
+        writeNew(journal, record);
         stage.owned=false;
+        auto finish = [&] {
+            require(readFile(journal,4096) == record && DeleteFileW(journal.c_str()),
+                L"The widget restarted, but the recovery log could not be cleared.");
+        };
         LARGE_INTEGER start{};
         require(SetFilePointerEx(nextLock.get(),start,nullptr,FILE_BEGIN) &&
             readFile(target) == original && read(nextLock.get()) == body &&
             GetFileAttributesW(backup.c_str()) == INVALID_FILE_ATTRIBUTES, L"The installation files changed.");
         nextLock.reset();
-        require(ReplaceFileW(target.c_str(), next.c_str(), backup.c_str(), 0, nullptr, nullptr) != FALSE,
-            L"Windows blocked the update. Check your installation folder and backup.");
+        if (!ReplaceFileW(target.c_str(), next.c_str(), backup.c_str(), 0, nullptr, nullptr)) {
+            // A sharing violation can leave both images untouched. Never guess after a partial exchange.
+            auto previous = openRead(target);
+            require(read(previous.get()) == original && readFile(next) == body &&
+                GetFileAttributesW(backup.c_str()) == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND &&
+                readFile(journal,4096) == record, L"Windows blocked the update. Check the installation folder and backup.");
+            require(startWidget(target,signals), L"The previous version is unchanged. Launch it manually.");
+            // A locked, verified stage is reusable. It must not leave the journal blocking a retry.
+            require(readFile(next) == body, L"The staged file changed during restart.");
+            const bool removed = DeleteFileW(next.c_str()) != FALSE;
+            finish();
+            inform(removed ? L"Windows blocked the update. The previous version restarted. Close any apps using the file and retry."
+                : L"The previous version restarted. Close any apps using the staged file and retry.\n" + next);
+            return ERROR_RETRY;
+        }
         auto installed = openRead(target);
         require(read(installed.get()) == body && readFile(backup) == original, L"Could not verify the installed version.");
         if (!startWidget(target,signals)) {
@@ -856,11 +874,13 @@ int helper(HANDLE parent, HANDLE staged, HANDLE consent, const Str& tag, const S
             auto restored = openRead(target);
             require(read(restored.get()) == original, L"Could not verify the restored version.");
             require(startWidget(target,signals), L"Previous version restored. Launch it manually.");
-            DeleteFileW(journal.c_str());
+            finish();
             inform(L"The new version could not start. The previous version has been restored.");
             return ERROR_RETRY;
         }
-        if (readFile(backup) == original && (signals || DeleteFileW(backup.c_str()))) DeleteFileW(journal.c_str());
+        require(readFile(backup) == original && (signals || DeleteFileW(backup.c_str())),
+            L"The update started, but the backup needs attention.");
+        finish();
         return 0;
     } catch (const Problem& p) {
         inform(p.text + L"\nBackup (if available)  " + backup + L"\nRecovery log  " + journal);
@@ -1403,7 +1423,8 @@ int Dispatch(int argc, wchar_t** argv)
             Handle gate(OpenEventW(SYNCHRONIZE, FALSE, lockName(path).c_str()));
             if (gate || GetLastError() != ERROR_FILE_NOT_FOUND) return ERROR_BUSY;
             if (GetFileAttributesW((path + L".lm-journal").c_str()) != INVALID_FILE_ATTRIBUTES)
-                inform(L"An update was interrupted. Check .lm-journal and .lm-backup before retrying.");
+                inform(L"An update was interrupted. Check the recovery log and any matching backup before retrying.\n"
+                    L"Recovery log  " + path + L".lm-journal\nBackup files  " + path + L".lm-backup*");
         }
         return -1;
     } catch (...) { return ERROR_INVALID_DATA; }
@@ -1427,7 +1448,8 @@ void RefreshColors()
 void Request(HWND widget, bool blocked)
 {
     if (!show(widget)) { inform(L"Could not open the update window."); return; }
-    if (!Busy()) pending = true;
+    // Closing cancels the worker asynchronously. Queue a fresh check if reopened before it exits.
+    if (!Busy() || (job.joinable() && cancel)) pending = true;
     Tick(widget, blocked);
     refresh(blocked,true);
     ShowWindow(dialog,SW_SHOWNORMAL);
