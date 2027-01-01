@@ -161,10 +161,16 @@ namespace
             DWORD status = fetch(&bytes, &n, items);
             if (status == PDH_MORE_DATA || status == PDH_INVALID_ARGUMENT) continue;
             if (status != ERROR_SUCCESS || n > storage.size() / sizeof(Item)) return false;
+            // A nonempty array may contain only invalid instances. Report
+            // failure so a persistently stale query reaches the retry path.
+            bool usable = false;
             for (DWORD i = 0; i < n; ++i)
-                if (items[i].szName && Valid(items[i].FmtValue))
+                if (items[i].szName && *items[i].szName && Valid(items[i].FmtValue))
+                {
                     visit(items[i].szName, items[i].FmtValue.doubleValue);
-            return n > 0;
+                    usable = true;
+                }
+            return usable;
         }
         return false;
     }
@@ -278,18 +284,28 @@ namespace
         void* device = nullptr;
         int (*shutdown)() = nullptr;
         int (*read)(void*, unsigned, unsigned*) = nullptr;
-        bool initialized = false, tried = false;
-        ULONGLONG bound = 0;
+        bool initialized = false;
+        unsigned failures = 0;
+        Clock::time_point retry{};
+        ULONGLONG bound = 0, failedAdapter = 0;
 
-        ~Temperature()
+        ~Temperature() { Close(); }
+
+        void Close()
         {
             if (initialized) shutdown();
             if (module) FreeLibrary(module);
+            initialized = false;
+            module = nullptr;
+            device = nullptr;
+            bound = 0;
+            failures = 0;
+            read = nullptr;
+            shutdown = nullptr;
         }
 
         void Open()
         {
-            tried = true;
             module = LoadLibraryExW(L"nvml.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
             if (!module) return;
             const auto init = reinterpret_cast<int(*)()>(GetProcAddress(module, "nvmlInit_v2"));
@@ -329,13 +345,24 @@ namespace
                     ++matches;
                     selected |= adapter.luid == luid;
                 }
-            if (!selected || !luid) return kMissingMetric;
-            if (!tried) Open();
-            if (!initialized) return kMissingMetric;
-            if (bound != luid) Bind(luid, matches == 1);
+            if (!selected || !luid || (failedAdapter == luid && Clock::now() < retry)) return kMissingMetric;
+            if (!initialized) Open();
+            if (initialized && bound != luid) Bind(luid, matches == 1);
             unsigned c = 0;
-            return device && !read(device, 0, &c) && c > 0 && c < 150
-                   ? static_cast<float>(c) : kMissingMetric;
+            if (device && !read(device, 0, &c) && c > 0 && c < 150)
+            {
+                failures = 0;
+                return static_cast<float>(c);
+            }
+            // Driver restarts can invalidate a previously working device
+            // without changing the LUID. Back off before reacquiring it.
+            if (!device || ++failures >= 3)
+            {
+                Close();
+                failedAdapter = luid;
+                retry = Clock::now() + std::chrono::seconds(30);
+            }
+            return kMissingMetric;
         }
     };
 

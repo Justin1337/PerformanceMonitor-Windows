@@ -66,9 +66,8 @@ static void ApplyWidgetRegion(HWND hwnd)
     int W = rc.right - rc.left;
     int H = rc.bottom - rc.top;
 
-    int r = gS.cornerRadiusPx;
-    if (r < 0) r = 0;
-    if (r > 60) r = 60;
+    // Use the same corner diameter for hit testing and the painted panel.
+    const int r=ClampInt(gS.cornerRadiusPx,0,std::min({60,W/2,H/2}));
 
     if (W == gLastRgnW && H == gLastRgnH && r == gLastRgnR)
         return;
@@ -474,7 +473,10 @@ static void RenderWidget(HWND hwnd)
     int styleMain = (gS.fontMain.lfWeight >= FW_BOLD) ? Gdiplus::FontStyleBold : Gdiplus::FontStyleRegular;
     if (gS.fontMain.lfItalic) styleMain |= Gdiplus::FontStyleItalic;
 
-    Gdiplus::Font fontMain(famMain.IsAvailable()?&famMain:Gdiplus::FontFamily::GenericSansSerif(),
+    // Installed families can lack the requested cut, especially after
+    // importing a profile from another computer. Keep the readings visible.
+    Gdiplus::Font fontMain(famMain.IsAvailable() && famMain.IsStyleAvailable(styleMain)
+        ? &famMain : Gdiplus::FontFamily::GenericSansSerif(),
         (Gdiplus::REAL)WidgetFontPx(gS.fontMain), styleMain, Gdiplus::UnitPixel);
     Gdiplus::FontFamily famGraph(gS.fontGraph.lfFaceName);
     int graphStyle = gS.fontGraph.lfWeight>=FW_BOLD ? Gdiplus::FontStyleBold : Gdiplus::FontStyleRegular;
