@@ -39,10 +39,11 @@ Turn on **Show clock** in **Settings → Behavior**. Choose **Above** or **Below
 
 The clock follows the widget and uses its colors, opacity, corners and **Value font** family and italic setting. It shows the local time in 24-hour format and the date in your Windows regional format.
 
-- **Time size** scales the digits from 40% to 120%. It starts at 85%. The clock panel automatically gets shorter or taller as you move the slider. Its width and date stay the same. Wide digits are fitted to the available space.
+- **Left** and **Right** match the height of the metrics panel. **Time size** shows **Auto** and the clock text fits the available space, including when you add or remove graphs.
+- **Above** and **Below** use the saved **Time size** slider value from 40% to 120%. It starts at 85%. The clock panel gets shorter or taller as you move the slider. Its width and date stay the same.
 - **Time weight** ranges from Light to Black. Changing the weight leaves the panel height unchanged. Neither slider affects the metric text.
 
-Near a screen edge, the metrics panel moves just far enough to keep the clock on the selected side. As the clock shrinks, the metrics panel moves back toward its saved position. Choose **Clock → Off** to restore the saved widget position. The clock starts off and remembers your chosen side when hidden. If both panels cannot fit even with a smaller clock, only the metrics panel is shown until space becomes available.
+When you switch layouts near a screen edge, the two panels keep their outer margin as long as there is room. Choose **Clock → Off** to restore the saved widget position. The clock starts off and remembers your chosen side when hidden. If both panels cannot fit even with a smaller clock, only the metrics panel is shown until space becomes available.
 
 ### Themes and colors
 

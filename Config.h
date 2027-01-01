@@ -44,6 +44,7 @@ struct Settings
     int posX = 40;
     int posY = 40;
     WidgetPlacement::Anchor placement;
+    LayoutMode placementLayout = LayoutMode::Vertical;
 
     int cornerRadiusPx = 0;   // 0..60 (INI int)
 
@@ -62,9 +63,15 @@ struct Settings
     // Inherit the previous shared position until a horizontal preference is set.
     ClockPosition horizontalClockPosition = ClockPosition::Off;
 
-    ClockPosition preferredClockPosition() const {
-        return layout==LayoutMode::Horizontal && horizontalClockPosition!=ClockPosition::Off
+    ClockPosition preferredClockPosition(LayoutMode mode) const {
+        return mode==LayoutMode::Horizontal && horizontalClockPosition!=ClockPosition::Off
             ? horizontalClockPosition : clockPosition;
+    }
+    ClockPosition preferredClockPosition() const { return preferredClockPosition(layout); }
+
+    bool sideClock() const {
+        const auto side=preferredClockPosition();
+        return side==ClockPosition::Left || side==ClockPosition::Right;
     }
 
     void selectClockPosition(ClockPosition pos) {

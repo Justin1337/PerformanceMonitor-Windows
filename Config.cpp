@@ -76,6 +76,7 @@ void SaveWidgetPosition()
     add(L"dpi",std::to_wstring(a.dpi));
     add(L"workWidth",std::to_wstring(a.workWidth));
     add(L"workHeight",std::to_wstring(a.workHeight));
+    add(L"layout",std::to_wstring(static_cast<int>(gS.placementLayout)));
     // c_str supplies the second null terminator required by the Windows string list.
     if (!WritePrivateProfileSectionW(L"WidgetPosition",section.c_str(),ini.c_str()))
         OutputDebugStringW(L"Could not save the widget position.\n");
@@ -159,6 +160,9 @@ void LoadSettings()
         horizontal <= static_cast<int>(ClockPosition::Right)
         ? static_cast<ClockPosition>(horizontal) : ClockPosition::Off;
     gS.layout = (LayoutMode)ClampInt(ReadIniInt(ini, sec, L"layout", 0), 0, 1);
+    // Older profiles only recorded the current layout.
+    const int origin=ReadIniInt(ini,L"WidgetPosition",L"layout",static_cast<int>(gS.layout));
+    gS.placementLayout=origin==0 || origin==1 ? static_cast<LayoutMode>(origin) : gS.layout;
     gS.cornerRadiusPx = ClampInt(ReadIniInt(ini, sec, L"cornerRadiusPx", 0), 0, 60);
 
     const auto savedMetrics = uint32_t(ReadIniInt(ini, sec, L"metricEnabled", int(defaultMetrics)));

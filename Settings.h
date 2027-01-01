@@ -162,7 +162,8 @@ inline void layout(HWND h) {
         t.move(h,item.id,horizontal?122+58*i:178+84*i,behaviorY(clockRow)+3,
             horizontal?53:78,30,visible);
     }
-    for(int id:{clockWeight,clockSize}) t.move(h,id,178,clockSliderY(id),162,26,page==pageWindow);
+    t.move(h,clockWeight,178,clockSliderY(clockWeight),162,26,page==pageWindow);
+    t.move(h,clockSize,178,clockSliderY(clockSize),162,26,page==pageWindow && !gS.sideClock());
     t.move(h,IDC_BTN_HIDE,328,474,106,34);
     RedrawWindow(h,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);
 }
@@ -266,7 +267,10 @@ inline void paint(HWND h,HDC dc) {
         label(L"Time weight",40,clockSliderY(clockWeight),130,26,t.small,t.dim);
         label(weights[gS.clockWeight],346,clockSliderY(clockWeight),74,26,t.small,t.dim,DT_CENTER);
         label(L"Time size",40,clockSliderY(clockSize),130,26,t.small,t.dim);
-        label(std::to_wstring(gS.clockSize)+L"%",346,clockSliderY(clockSize),74,26,t.small,t.dim,DT_CENTER);
+        if(gS.sideClock()) {
+            label(L"Matches widget height",178,clockSliderY(clockSize),162,26,t.small,t.dim);
+            label(L"Auto",346,clockSliderY(clockSize),74,26,t.small,t.dim,DT_CENTER);
+        } else label(std::to_wstring(gS.clockSize)+L"%",346,clockSliderY(clockSize),74,26,t.small,t.dim,DT_CENTER);
         for(int i=0;i<optionCount;++i) {
             const int y=behaviorY(i);
             if(i) line(y);
@@ -565,6 +569,7 @@ inline void command(HWND h,int id) {
     if(const auto* item=clockButton(id)) {
         if(!clockAvailable(*item)) return;
         gS.selectClockPosition(item->side);
+        layout(h);
     }
     if(id==IDC_CHK_TOPMOST)
         SetWindowPos(GetWindow(h,GW_OWNER),gS.topmost?HWND_TOPMOST:HWND_NOTOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);
@@ -598,6 +603,7 @@ inline LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp) {
     case WM_HSCROLL:
         if(lp) {
             int id=GetDlgCtrlID((HWND)lp);
+            if(id==clockSize && gS.sideClock()) return 0;
             if(std::find(std::begin(sliders),std::end(sliders),id)!=std::end(sliders)) {
                 value(id)=int(SendMessageW((HWND)lp,TBM_GETPOS,0,0));
                 InvalidateRect((HWND)lp,nullptr,FALSE);
