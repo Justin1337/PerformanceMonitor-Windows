@@ -15,7 +15,7 @@ inline COLORREF mix(COLORREF a,COLORREF b,int percent) {
     return RGB(part(GetRValue(a),GetRValue(b)),part(GetGValue(a),GetGValue(b)),part(GetBValue(a),GetBValue(b)));
 }
 
-inline Colors get(int id,bool dark) {
+inline Colors base(int id,bool dark) {
     if (id==Custom)
         return {gS.bgColor,gS.textColor,gS.graphColor,gS.warnColor,gS.borderColor,gS.buttonColor,gS.gamingButtonColor};
     COLORREF tone{};
@@ -33,6 +33,13 @@ inline Colors get(int id,bool dark) {
     const auto alert=dark ? RGB(255,154,144) : RGB(169,30,51);
     return {panel,ink,accent,alert,mix(panel,accent,39),accent,mix(panel,accent,dark?31:21)};
 }
+// Apply the override to previews and the widget without replacing saved colors.
+inline Colors get(int id,bool dark) {
+    auto c=base(id,dark);
+    if (gS.greenGraphs)
+        c.graph=Modern::luminance(c.panel)<.20 ? RGB(30,255,90) : RGB(0,104,46);
+    return c;
+}
 inline void refresh(bool dark,bool high) {
     active=get(gS.palette,dark);
     Modern::customButtonColor=active.buttons;
@@ -48,7 +55,7 @@ inline int& opacity() {
 // alone never overwrites the user's saved custom colors.
 inline void beginEdit() {
     if (gS.palette==Custom) return;
-    auto c=get(gS.palette,Modern::darkMode());
+    auto c=base(gS.palette,Modern::darkMode());
     gS.bgColor=c.panel;
     gS.textColor=c.text;
     gS.graphColor=c.graph;

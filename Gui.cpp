@@ -39,13 +39,7 @@ static int CountEnabledMetrics()
 
 static bool AnyGraphEnabled()
 {
-    if (gMetricGraphs & MET_CPU)  return true;
-    if (gMetricGraphs & MET_RAM)  return true;
-    if (gMetricGraphs & MET_GPU)  return true;
-    if (gMetricGraphs & MET_DISK) return true;
-    if (gMetricGraphs & MET_NET) return true;
-    if (gMetricGraphs & (MET_TEMP|MET_CPU_TEMP)) return true;
-    return false;
+    return (gMetricEnabled & gMetricGraphs & kAllMetrics) != 0;
 }
 
 static POINT PtFromLParamClient(LPARAM lParam)
@@ -132,6 +126,8 @@ static void ShowContextMenu(HWND hwnd)
 
     AppendMenuW(menu, MF_STRING, IDM_TRAY_SHOW_SETTINGS, L"Settings");
     AppendMenuW(menu, MF_STRING, IDM_GAME, L"Gaming mode…");
+    AppendMenuW(menu, MF_STRING | (gS.greenGraphs ? MF_CHECKED : MF_UNCHECKED),
+        WidgetSettings::greenGraphs, L"Green graphs");
     AppendMenuW(menu, MF_STRING, IDM_HIDE, hidden ? L"Show widget" : L"Hide widget");
     AppendMenuW(menu, MF_STRING, IDM_TRAY_CHECK_UPDATES, L"Check for updates…");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
@@ -147,29 +143,37 @@ static void ShowContextMenu(HWND hwnd)
 
 // ------------------------- Graph History -----------------------------------
 
-static void DrawSparkline(Gdiplus::Graphics& g, const Ring& r, const Gdiplus::RectF& box, COLORREF c, BYTE alpha)
+static void DrawSparkline(Gdiplus::Graphics& g, const Ring& r, const Gdiplus::RectF& box,
+                          COLORREF c, BYTE alpha, float scale, float ceiling)
 {
-    if (r.count < 2) return;
-
-    Gdiplus::Pen pen(Gdiplus::Color(alpha, GetRValue(c), GetGValue(c), GetBValue(c)), 1.0f);
-    pen.SetLineJoin(Gdiplus::LineJoinRound);
-
-    const int n = r.count;
+    if (!r.count || !alpha || box.Width <= 0 || box.Height <= 0) return;
     const auto first = r.Time(0);
-    const auto span = r.Time(n-1) - first;
-    if (span <= 0) return;
-    // Preserve elapsed time across missing samples.
-    Gdiplus::PointF prev{};
-    bool valid = false;
-    for (int i=0; i<n; ++i) {
+    const auto span = r.Time(r.count-1) - first;
+    if (first <= 0 || span < 0) return;
+
+    const Gdiplus::Color ink(alpha, GetRValue(c), GetGValue(c), GetBValue(c));
+    Gdiplus::Pen pen(ink, 1.6f*scale);
+    pen.SetLineJoin(Gdiplus::LineJoinRound);
+    Gdiplus::SolidBrush dot(ink);
+    Gdiplus::PointF points[kHistN];
+    int count = 0;
+    auto flush = [&] {
+        if (count > 1) g.DrawLines(&pen,points,count);
+        else if (count == 1) {
+            const float radius=1.5f*scale;
+            g.FillEllipse(&dot,points[0].X-radius,points[0].Y-radius,2*radius,2*radius);
+        }
+        count = 0;
+    };
+    // Missing samples split the line. A new sensor starts with a single dot.
+    for (int i=0; i<r.count; ++i) {
         const float v = r.Get(i);
-        if (!std::isfinite(v)) { valid = false; continue; }
-        const float x = box.X + box.Width * float(double(r.Time(i)-first) / span);
-        const float y = box.Y + box.Height * (1.0f - fminf(100.f, fmaxf(0.f,v))/100.f);
-        if (valid) g.DrawLine(&pen, prev, Gdiplus::PointF(x,y));
-        prev = { x,y };
-        valid = true;
+        if (!std::isfinite(v)) { flush(); continue; }
+        const float fraction = span ? float(double(r.Time(i)-first)/span) : 1.f;
+        points[count++] = {box.X + box.Width*fraction,
+            box.Y + box.Height*(1.f-std::clamp(v,0.f,ceiling)/ceiling)};
     }
+    flush();
 }
 
 // ------------------------- Render cache (Performance) -----------------------
@@ -250,8 +254,14 @@ static int WidgetFontPx(const LOGFONTW& font)
 static int WidgetRowPx()
 {
     int main=WidgetFontPx(gS.fontMain);
-    return gS.layout==LayoutMode::Vertical && AnyGraphEnabled() ?
+    return !gS.matchValueFont && AnyGraphEnabled() ?
         MaxInt(main,WidgetFontPx(gS.fontGraph)) : main;
+}
+
+// Reserve the graph band only when a visible horizontal metric needs it.
+static int GraphBandPx()
+{
+    return gS.layout==LayoutMode::Horizontal && AnyGraphEnabled() ? MulDiv(32,WidgetDpi(),96) : 0;
 }
 
 static void ComputeGamingButtonSizePx(int pxMain, int& outW, int& outH)
@@ -280,16 +290,10 @@ static RECT GetGamingButtonRect(int W, int H, int pxMain, int enabledCount, bool
     {
         int xRight = W - pad;
         r.right = xRight;
-        r.left = xRight - bw;
+        r.left = MaxInt(pad,xRight - bw);
 
-        r.top = pad;
-        r.bottom = r.top + bh;
-
-        if (r.bottom > H - pad)
-        {
-            r.bottom = H - pad;
-            r.top = r.bottom - bh;
-        }
+        r.top = GraphBandPx() ? MaxInt(pad,(H-bh)/2) : pad;
+        r.bottom = std::min(H-pad,int(r.top)+bh);
     }
     else
     {
@@ -341,7 +345,7 @@ static void ComputeDesiredWidgetSize(int& outW, int& outH)
         int wantBtnW = (gS.showGamingBtn != 0) ? (gap + btnW) : 0;
 
         outW = pad * 2 + metricsW + wantBtnW;
-        outH = pad * 2 + MaxInt(rowH, (gS.showGamingBtn != 0) ? btnH : rowH);
+        outH = pad * 2 + MaxInt(rowH + GraphBandPx(), gS.showGamingBtn ? btnH : 0);
     }
     else
     {
@@ -465,6 +469,8 @@ static void RenderWidget(HWND hwnd)
     if (gS.fontGraph.lfItalic) graphStyle |= Gdiplus::FontStyleItalic;
     Gdiplus::Font fontGraph(famGraph.IsAvailable()?&famGraph:Gdiplus::FontFamily::GenericSansSerif(),
         (Gdiplus::REAL)WidgetFontPx(gS.fontGraph),graphStyle,Gdiplus::UnitPixel);
+    const bool separateFont = !gS.matchValueFont && famGraph.IsAvailable() &&
+        fontGraph.GetLastStatus()==Gdiplus::Ok;
 
     // Items
     struct Item { uint32_t bit; const wchar_t* label; float val; };
@@ -475,10 +481,9 @@ static void RenderWidget(HWND hwnd)
         { MET_CPU_TEMP, L"CPU temp", gSnap.cpuTemp }
     };
 
-    int enabledCount = 0;
-    for (const auto& it : items) if (gMetricEnabled & it.bit) enabledCount++;
-    if (enabledCount <= 0) enabledCount = 1;
-
+    const int enabledCount = CountEnabledMetrics();
+    const float scale = WidgetDpi()/96.f;
+    const int band = GraphBandPx();
     const int pad = 8;
     const int gap = 6;
     const int rowH = pxMain + 8;
@@ -500,47 +505,68 @@ static void RenderWidget(HWND hwnd)
             else if (!std::isfinite(it.val)) swprintf_s(buf,L"%s  –", it.label);
             else swprintf_s(buf, (it.bit & (MET_TEMP|MET_CPU_TEMP)) ? L"%s  %.0f °C" : L"%s  %.0f %%", it.label, it.val);
 
-            int textW = cellW;
-
-            const bool wantGraph = (!horizontal && ((gMetricGraphs & it.bit) != 0));
-            if (wantGraph)
-                textW = MaxInt(10, cellW - graphW - gap);
-
-            Gdiplus::RectF rText((Gdiplus::REAL)(x + labelPad), (Gdiplus::REAL)y,
-                (Gdiplus::REAL)textW, (Gdiplus::REAL)rowH);
-
-            g.DrawString(buf, -1, wantGraph && famGraph.IsAvailable() &&
-                fontGraph.GetLastStatus()==Gdiplus::Ok ? &fontGraph : &fontMain, rText, nullptr, &brText);
-
-            if (wantGraph && HistForMetric(it.bit))
-            {
-                Gdiplus::RectF box((Gdiplus::REAL)(x + textW + gap), (Gdiplus::REAL)(y + 3),
-                    (Gdiplus::REAL)graphW, (Gdiplus::REAL)(rowH - 6));
-                DrawSparkline(g, *HistForMetric(it.bit), box, Palette::active.graph, aGraph);
+            const bool wantGraph = (gMetricGraphs & it.bit) != 0;
+            const int inset = horizontal ? std::min(labelPad,cellW/16) : labelPad;
+            const int textW = cellW - inset - (horizontal ? inset : wantGraph ? graphW+gap : 0);
+            if (textW <= 0) return;
+            Gdiplus::RectF rText{float(x+inset),float(y),float(textW),float(rowH)};
+            Gdiplus::StringFormat format;
+            format.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
+            format.SetTrimming(Gdiplus::StringTrimmingEllipsisCharacter);
+            if (horizontal) {
+                format.SetAlignment(Gdiplus::StringAlignmentCenter);
+                format.SetLineAlignment(Gdiplus::StringAlignmentCenter);
             }
+            const auto font = wantGraph && separateFont ? &fontGraph : &fontMain;
+            // Keep the reading and unit visible on a narrow monitor.
+            if (horizontal && textW < 10*pxMain) {
+                Gdiplus::RectF size{};
+                g.MeasureString(buf,-1,font,Gdiplus::PointF(0.f,0.f),&size);
+                if (size.Width > textW) {
+                    const auto name = it.bit==MET_CPU_TEMP ? L"CPU" :
+                        (it.bit & (MET_GPU|MET_TEMP)) ? L"GPU" : it.label;
+                    if (it.bit==MET_NET && std::isfinite(gSnap.rxMbps) && std::isfinite(gSnap.txMbps))
+                        swprintf_s(buf,L"↓%.1f ↑%.1f Mbit/s",gSnap.rxMbps,gSnap.txMbps);
+                    else if (!std::isfinite(it.val))
+                        swprintf_s(buf,L"%s –%s",name,(it.bit & (MET_TEMP|MET_CPU_TEMP)) ? L"°C" : L"");
+                    else swprintf_s(buf,L"%s %.0f%s",name,it.val,
+                        (it.bit & (MET_TEMP|MET_CPU_TEMP)) ? L"°C" : L"%");
+                }
+            }
+            g.DrawString(buf,-1,font,rText,&format,&brText);
+
+            if (!wantGraph) return;
+            const auto* history=HistForMetric(it.bit);
+            if (!history) return;
+            const float margin = 3.f*scale;
+            const Gdiplus::RectF box = horizontal
+                ? Gdiplus::RectF(float(x+inset)+margin,float(y+rowH)+margin,
+                    textW-2*margin,band-2*margin)
+                : Gdiplus::RectF(float(x+cellW-graphW),float(y)+margin,
+                    float(graphW),rowH-2*margin);
+            const float ceiling=(it.bit & (MET_TEMP|MET_CPU_TEMP)) ? 150.f : 100.f;
+            DrawSparkline(g,*history,box,Palette::active.graph,aGraph,scale,ceiling);
         };
 
-    // Metrics
     if (horizontal)
     {
-        int btnW = 0, btnH = 0;
-        ComputeGamingButtonSizePx(pxMain, btnW, btnH);
-
-        int reserveBtn = (gS.showGamingBtn != 0) ? (gap + btnW) : 0;
-        int availMetrics = (W - pad * 2) - reserveBtn;
-        if (availMetrics < 60) availMetrics = 60;
-
-        int cellW = availMetrics / enabledCount;
-        if (cellW < 80) cellW = 80;
-
-        int x = pad;
-        int y = pad;
-
+        // Use actual client bounds after Windows clamps a wide widget to its monitor.
+        const int right = gS.showGamingBtn ? btnRc.left-gap : W-pad;
+        const int available = MaxInt(0,right-pad);
+        const int normal = MulDiv((gMetricEnabled & MET_NET) ? 250 : 165,pxMain,18);
+        const int extra = (gMetricEnabled & MET_NET) && enabledCount>1
+            ? std::clamp(normal-available/enabledCount,0,available/(enabledCount+1)) : 0;
+        int x=pad, remaining=enabledCount;
+        int shared=available-extra;
         for (const auto& it : items)
         {
             if (!(gMetricEnabled & it.bit)) continue;
-            drawOne(x, y, cellW, it);
-            x += cellW;
+            const int share=shared/remaining;
+            const int width=share+(it.bit==MET_NET ? extra : 0);
+            drawOne(x,pad,width,it);
+            shared-=share;
+            --remaining;
+            x+=width;
         }
     }
     else
@@ -895,6 +921,12 @@ static LRESULT CALLBACK WidgetProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
         {
         case IDM_TRAY_SHOW_SETTINGS:
             if (gGui && gGui->hwndSettings) WidgetSettings::show(gGui->hwndSettings);
+            return 0;
+        case WidgetSettings::greenGraphs:
+            if (gGui && gGui->hwndSettings) {
+                WidgetSettings::command(gGui->hwndSettings,WidgetSettings::greenGraphs);
+                SaveSettings();
+            }
             return 0;
         case IDM_TRAY_CHECK_UPDATES:
             Update::Request(hwnd,Gaming::Blocked());

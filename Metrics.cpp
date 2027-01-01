@@ -597,6 +597,8 @@ namespace
 
 void Ring::Push(float value, LONGLONG qpc)
 {
+    if (qpc <= 0) return;
+    if (count && qpc <= Time(count-1)) head = count = 0;
     values[head] = value;
     times[head] = qpc;
     head = (head + 1) % kHistN;
@@ -659,13 +661,22 @@ bool TickMetrics(MetricsSnapshot& out, bool economy, DWORD gamePid, bool visible
     std::lock_guard<std::mutex> lock(gate);
     if (request != options)
     {
+        // Preserve other curves when a selection changes. Switching sessions,
+        // cadence or power-saving mode starts a new timeline.
+        const bool sameSource = request.pid==options.pid && request.ms==options.ms &&
+            request.economy==options.economy;
+        const uint32_t keep = sameSource ? request.enabled & options.enabled : 0;
+        for (size_t i=0; i<_countof(histories); ++i)
+            if (!(keep & (1u<<i))) histories[i] = {};
+        const auto adapter = out.adapterLuid, network = out.netLuid;
         options = request;
         ++generation;
         pending.clear();
         signal.notify_one();
         out = {};
+        if (keep & (MET_GPU|MET_TEMP)) out.adapterLuid = adapter;
+        if (keep & MET_NET) out.netLuid = network;
         gMetricAvail = 0;
-        for (auto& ring : histories) ring = {};
         return true;
     }
     if (pending.empty()) return false;

@@ -18,6 +18,7 @@ using namespace Modern;
 constexpr int pageMetrics=5101,pageStyle=5102,pageWindow=5103,pageThemes=5108;
 constexpr int pages[]={pageMetrics,pageThemes,pageStyle,pageWindow};
 constexpr int modeFirst=5110,paletteFirst=5120;
+constexpr int greenGraphs=5126,matchValueFont=5127;
 constexpr int order[]={Palette::Desktop,Palette::Ocean,Palette::Mint,Palette::Iris,Palette::Sunset,Palette::Custom};
 constexpr const wchar_t* names[]={L"Custom",L"Desktop",L"Ocean",L"Mint",L"Iris",L"Sunset"};
 constexpr const wchar_t* modes[]={L"System",L"Light",L"Dark"};
@@ -102,6 +103,8 @@ inline bool checked(int id) {
         if(id==charts[i]) return (gMetricGraphs&bits[i])!=0;
     }
     switch(id) {
+    case greenGraphs: return gS.greenGraphs;
+    case matchValueFont: return gS.matchValueFont;
     case IDC_CHK_TOPMOST: return gS.topmost;
     case IDC_CHK_DRAGMOVE: return gS.dragMoveEnable;
     case IDM_AUTO_SIZE: return gS.autoSize;
@@ -119,6 +122,8 @@ inline LRESULT CALLBACK toggleProc(HWND button,UINT msg,WPARAM wp,LPARAM lp,UINT
 inline void layout(HWND h) {
     for(int i=0;i<4;++i) t.move(h,pages[i],22+104*i,56,100,36);
     for(int i=0;i<3;++i) t.move(h,modeFirst+i,22+140*i,136,132,42,page==pageThemes);
+    t.move(h,greenGraphs,295,188,139,34,page==pageThemes);
+    t.move(h,matchValueFont,235,394,183,21,page==pageStyle);
     for(int i=0;i<6;++i) t.move(h,paletteFirst+order[i],22+140*(i%3),225+119*(i/3),132,110,page==pageThemes);
     for(int i=0;i<7;++i) {
         t.move(h,checks[i],245,135+45*i,64,40,page==pageMetrics);
@@ -223,7 +228,7 @@ inline void paint(HWND h,HDC dc) {
         }
     } else if(page==pageThemes) {
         label(L"Mode",24,103,400,27,t.bold,t.fg);
-        label(L"Color palette",24,192,400,27,t.bold,t.fg);
+        label(L"Color palette",24,192,260,27,t.bold,t.fg);
     } else if(page==pageStyle) {
         card(107,119);
         label(L"Colors",38,110,310,23,t.small,t.dim);
@@ -232,7 +237,6 @@ inline void paint(HWND h,HDC dc) {
         for(int i=0;i<4;++i) label(names[i],38,243+34*i,158,34,t.body,t.fg);
         card(394,69);
         label(L"Value font",39,394,170,21,t.small,t.dim);
-        label(L"Font with graph",236,394,170,21,t.small,t.dim);
     } else {
         card(107,78);
         label(L"Layout",38,111,312,24,t.small,t.dim);
@@ -340,6 +344,24 @@ inline void draw(const DRAWITEMSTRUCT& d) {
         if(hot || id==page) round(dc,r,t.px(6),id==page?t.surface:t.hover,id==page?t.edge:t.hover);
         text(dc,t.bold,label,r,id==page?t.fg:t.dim,DT_CENTER);
         if(id==page) round(dc,t.box(36,32,28,3),t.px(2),t.accent,t.accent);
+    } else if(id==greenGraphs || id==matchValueFont) {
+        const bool on=checked(id), compact=id==matchValueFont;
+        const int y=compact?3:8, size=compact?15:18;
+        fill(dc,r,compact?t.surface:t.bg);
+        round(dc,t.box(2,y,size,size),t.px(4),on?t.buttonFill:hot?t.hover:t.surface,
+              on?t.buttonEdge:t.dim);
+        if(on) {
+            Gdiplus::Graphics g(dc);
+            g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+            g.ScaleTransform(t.scale/96.f,t.scale/96.f);
+            Gdiplus::Pen mark(color(t.onAccent),1.8f);
+            mark.SetLineJoin(Gdiplus::LineJoinRound);
+            Gdiplus::PointF points[]={{2+size*.22f,y+size*.50f},{2+size*.43f,y+size*.72f},
+                {2+size*.80f,y+size*.28f}};
+            g.DrawLines(&mark,points,3);
+        }
+        r.left+=t.px(size+10);
+        text(dc,compact?t.small:t.body,label,r,compact?t.dim:t.fg);
     } else if(id==IDC_RAD_VERT || id==IDC_RAD_HORZ) {
         drawButton(d,t,(id==IDC_RAD_VERT)==(gS.layout==LayoutMode::Vertical),t.surface);
         return;
@@ -354,7 +376,8 @@ inline void draw(const DRAWITEMSTRUCT& d) {
     } else if(id==IDC_BTN_FONT_MAIN || id==IDC_BTN_FONT_GRAPH) {
         fill(dc,r,t.surface); round(dc,r,t.px(5),hot?t.hover:t.surface,t.edge);
         InflateRect(&r,-t.px(10),0);
-        text(dc,t.body,id==IDC_BTN_FONT_MAIN?gS.fontMain.lfFaceName:gS.fontGraph.lfFaceName,r,t.fg);
+        const auto& font=(id==IDC_BTN_FONT_MAIN || gS.matchValueFont)?gS.fontMain:gS.fontGraph;
+        text(dc,t.body,font.lfFaceName,r,t.fg);
     } else {
         const bool on=checked(id);
         fill(dc,r,t.surface);
@@ -398,6 +421,7 @@ inline void create(HWND h) {
     button(h,pageStyle,L"Appearance");button(h,pageWindow,L"Behavior");
     for(int id:pages) SetWindowSubclass(GetDlgItem(h,id),toggleProc,id,0);
     for(int i=0;i<3;++i) SetWindowSubclass(button(h,modeFirst+i,modes[i]),toggleProc,modeFirst+i,0);
+    SetWindowSubclass(button(h,greenGraphs,L"Green graphs"),toggleProc,greenGraphs,0);
     for(int i:order) SetWindowSubclass(button(h,paletteFirst+i,names[i]),toggleProc,paletteFirst+i,0);
     for(int i=0;i<7;++i) {
         button(h,checks[i],(std::wstring(L"Show ")+metrics[i]).c_str());
@@ -417,7 +441,9 @@ inline void create(HWND h) {
         SendMessageW(child,TBM_SETPOS,FALSE,value(id));
         SetWindowSubclass(child,sliderProc,id,0);
     }
-    for(int i=4;i<6;++i) button(h,styles[i],labelsByStyle[i]);
+    button(h,styles[4],labelsByStyle[4]);
+    SetWindowSubclass(button(h,matchValueFont,L"Same font with graphs"),toggleProc,matchValueFont,0);
+    button(h,styles[5],labelsByStyle[5]);
     button(h,IDC_RAD_VERT,L"Vertical");button(h,IDC_RAD_HORZ,L"Horizontal");
     for(int i=0;i<5;++i) button(h,options[i],behaviors[i]);
     for(int id:checks) SetWindowSubclass(GetDlgItem(h,id),toggleProc,id,0);
@@ -452,6 +478,11 @@ inline void command(HWND h,int id) {
             MessageBoxW(h,L"Windows could not change the startup entry.",L"Startup",MB_ICONWARNING);
         startEnabled=IsAutostartEnabled();
     }
+    if(id==greenGraphs) {
+        gS.greenGraphs=!gS.greenGraphs;
+        refreshTheme(h);
+        return;
+    }
     if(id==resetButtons || swatch(id)) {
         if(id==resetButtons) {
             Palette::beginEdit();
@@ -461,15 +492,29 @@ inline void command(HWND h,int id) {
             if(!PickColorDialog(h,selected)) return;
             Palette::beginEdit();
             *swatch(id)=selected;
+            if(id==IDC_BTN_GRAPHCOL) gS.greenGraphs=false;
         }
         refreshTheme(h);
         return;
     }
-    if(id==IDC_BTN_FONT_MAIN) PickFontDialog(h,gS.fontMain);
-    if(id==IDC_BTN_FONT_GRAPH) PickFontDialog(h,gS.fontGraph);
+    if(id==matchValueFont) gS.matchValueFont=!gS.matchValueFont;
+    if(id==IDC_BTN_FONT_MAIN || id==IDC_BTN_FONT_GRAPH) {
+        auto font=(id==IDC_BTN_FONT_MAIN || gS.matchValueFont)?gS.fontMain:gS.fontGraph;
+        if(!PickFontDialog(h,font)) return;
+        if(id==IDC_BTN_FONT_MAIN) gS.fontMain=font;
+        else {
+            gS.fontGraph=font;
+            gS.matchValueFont=false;
+        }
+    }
     for(int i=0;i<7;++i) {
-        if(id==checks[i]) gMetricEnabled^=bits[i];
-        if(id==charts[i]) gMetricGraphs^=bits[i];
+        if(id==checks[i]) {
+            gMetricEnabled^=bits[i];
+            gMetricGraphs&=gMetricEnabled;
+        } else if(id==charts[i]) {
+            gMetricGraphs^=bits[i];
+            gMetricEnabled|=gMetricGraphs;
+        }
     }
     if(id==IDC_RAD_VERT || id==IDC_RAD_HORZ)
         gS.layout=id==IDC_RAD_VERT ? LayoutMode::Vertical : LayoutMode::Horizontal;

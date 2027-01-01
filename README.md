@@ -12,10 +12,14 @@ A small native Windows widget for CPU, memory, GPU, disk, network and temperatur
 
 | Tab | Controls |
 | --- | --- |
-| Metrics | Use **Show** to display a reading. Use **Graph** to add a history line in vertical layout. |
+| Metrics | Use **Show** for a reading and **Graph** for its history. Turning on a graph also turns on the reading. Hiding the reading turns off its graph. |
 | Themes | Select System, Light or Dark and preview the widget palettes. |
 | Appearance | Adjust colors, opacity, corners and fonts for values with or without graphs. |
 | Behavior | Choose the layout, automatic sizing, dragging, always-on-top, Gaming button and Windows startup. |
+
+With **Horizontal** layout, each graph sits below its reading. With **Vertical** layout it sits alongside it. Switching off a graph leaves the reading visible. Only the selected graphs are drawn. A single dot marks the first sample, and gaps indicate missing readings.
+
+**Same font with graphs** in **Appearance** keeps the value font, size and weight when you turn on a graph. Clear it to use a separate font. An upgrade keeps a previously customized graph font.
 
 ### Themes and colors
 
@@ -24,6 +28,8 @@ A small native Windows widget for CPU, memory, GPU, disk, network and temperatur
 - **Ocean**, **Mint**, **Iris** and **Sunset** have matching light and dark colors for the background, readings, charts and buttons.
 - **Desktop** uses the wallpaper on the widget's display. The app samples a small copy of a local still image or uses the Windows desktop color. It falls back to the Windows accent for unavailable images, slideshows and unsupported formats. Wallpaper processing stays on your PC. No screen capture is involved.
 - **Custom** preserves your widget colors when you switch modes. Existing color settings are loaded here on upgrade. Choosing a preset leaves your custom colors intact. Editing a color under **Appearance** copies the visible palette into Custom and applies the edit. Presets have their own background opacity.
+
+**Green graphs** is on by default. Change it in the right-click menu or under **Themes**. The line is bright green on dark backgrounds and a deeper green on light backgrounds. Turn it off to restore the palette or custom color. Choosing **Appearance → Graph** sets your own color and turns off **Green graphs**.
 
 Under **Appearance → Colors**, choose **Buttons** to set the color of active switches and primary buttons. Choose **Gaming** to give the widget's Gaming button its own background. Text changes between black and white for contrast. **Reset buttons** restores the Windows accent and the original Gaming button background without changing other colors.
 
@@ -58,7 +64,7 @@ Turning Auto off, leaving the game or ending the session restores the previous p
 
 Choose **Check for updates** from the right-click menu. The widget contacts this project's public GitHub Releases API. It checks the release manifest signature, executable checksum, product, version and architecture before offering **Install**.
 
-**Check scheduled** means the widget is tracking a running game or waiting for session recovery. Leave the update window open to resume automatically when the game exits and recovery finishes. Choosing **Cancel** or closing the window clears the pending check.
+**Check scheduled** means the widget is tracking a running game or waiting for session recovery. Leave the update window open to resume automatically when the game exits and recovery finishes. Choosing **Cancel** or closing the window clears the pending check. The widget downloads an available update for verification and waits for you to choose **Install**. Ending a game does not automatically install an update.
 
 If Windows protects the installation folder, open **Releases**, exit the widget and replace the executable manually, keeping the existing filename. The `.manifest.txt` and `.sig` files are for the updater. The signature covers the release manifest and is separate from Windows Authenticode.
 
@@ -83,7 +89,7 @@ Each command rebuilds the solution and verifies the output's product information
 
 ### Maintainer packaging
 
-After verifying both Release builds, run `.\scripts\Package.ps1 -Tag v1.3.0 -SigningThumbprint $thumbprint` with the tag matching `Version.h`. The signing certificate must be in the current user's Windows certificate store and match the public key in `UpdateKey.h`. The script packages the existing binaries with a signed manifest for each architecture under `artifacts\<tag>`. Publish all six files together as a stable release.
+After verifying both Release builds, run `.\scripts\Package.ps1 -Tag v1.3.1 -SigningThumbprint $thumbprint` with the tag matching `Version.h`. The signing certificate must be in the current user's Windows certificate store and match the public key in `UpdateKey.h`. The script packages the existing binaries with a signed manifest for each architecture under `artifacts\<tag>`. Publish all six files together as a stable release.
 
 ## License
 

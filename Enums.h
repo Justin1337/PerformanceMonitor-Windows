@@ -25,6 +25,8 @@ enum MetricBit : uint32_t {
     MET_TEMP = 1u << 5,
     MET_CPU_TEMP = 1u << 6,
 };
+inline constexpr uint32_t kAllMetrics =
+    MET_CPU | MET_RAM | MET_GPU | MET_DISK | MET_NET | MET_TEMP | MET_CPU_TEMP;
 
 // Tray menu
 enum TrayMenuId : int {

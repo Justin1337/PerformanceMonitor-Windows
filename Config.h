@@ -11,6 +11,8 @@ struct Settings
 {
     LOGFONTW fontMain{};
     LOGFONTW fontGraph{};
+    bool matchValueFont = true;
+    bool greenGraphs = true;
 
     COLORREF textColor = RGB(230, 230, 230);
     COLORREF warnColor = RGB(255, 0, 0);

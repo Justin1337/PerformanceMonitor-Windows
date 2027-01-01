@@ -120,6 +120,7 @@ void LoadSettings()
     gS.bgAlphaPct = ClampInt(ReadIniInt(ini, sec, L"bgAlphaPct", 65), 0, 100);
     gS.textAlphaPct = ClampInt(ReadIniInt(ini, sec, L"textAlphaPct", 100), 0, 100);
     gS.graphAlphaPct = ClampInt(ReadIniInt(ini, sec, L"graphAlphaPct", 100), 0, 100);
+    gS.greenGraphs = ReadIniInt(ini,sec,L"greenGraphs",1) != 0;
     gS.graphColor = ParseColor((DWORD)ReadIniInt(ini, sec, L"graphColor", (int)StoreColor(gS.graphColor)));
 
     gS.textColor = ParseColor((DWORD)ReadIniInt(ini, sec, L"textColor", (int)StoreColor(gS.textColor)));
@@ -150,8 +151,10 @@ void LoadSettings()
     gS.layout = (LayoutMode)ClampInt(ReadIniInt(ini, sec, L"layout", 0), 0, 1);
     gS.cornerRadiusPx = ClampInt(ReadIniInt(ini, sec, L"cornerRadiusPx", 0), 0, 60);
 
-    gMetricEnabled = (uint32_t)ReadIniInt(ini, sec, L"metricEnabled", (int)gMetricEnabled);
-    gMetricGraphs = (uint32_t)ReadIniInt(ini, sec, L"metricGraphs", (int)gMetricGraphs);
+    gMetricEnabled = ReadIniInt(ini, sec, L"metricEnabled", int(gMetricEnabled)) & kAllMetrics;
+    gMetricGraphs = ReadIniInt(ini, sec, L"metricGraphs", int(gMetricGraphs & gMetricEnabled)) & kAllMetrics;
+    // Older versions allowed an explicit graph selection on a hidden metric.
+    gMetricEnabled |= gMetricGraphs;
 
     // Fonts
     {
@@ -169,6 +172,10 @@ void LoadSettings()
         gS.fontGraph.lfWeight = ReadIniInt(ini, sec, L"fontGraphWeight", gS.fontGraph.lfWeight);
         gS.fontGraph.lfItalic = (BYTE)(ReadIniInt(ini, sec, L"fontGraphItalic", 0) ? 1 : 0);
         gS.fontGraph.lfQuality = CLEARTYPE_QUALITY;
+        // Keep a separately chosen font on upgrade. The old default follows the value font.
+        const bool original = !_wcsicmp(gS.fontGraph.lfFaceName,L"Segoe UI") &&
+            gS.fontGraph.lfHeight==-14 && gS.fontGraph.lfWeight==FW_NORMAL && !gS.fontGraph.lfItalic;
+        gS.matchValueFont = ReadIniInt(ini,sec,L"matchValueFont",original) != 0;
     }
 
     // Gaming button and mode
@@ -223,6 +230,8 @@ void SaveSettings()
     WriteIniInt(ini, sec, L"fontGraphHeight", gS.fontGraph.lfHeight);
     WriteIniInt(ini, sec, L"fontGraphWeight", gS.fontGraph.lfWeight);
     WriteIniInt(ini, sec, L"fontGraphItalic", gS.fontGraph.lfItalic ? 1 : 0);
+    WriteIniInt(ini, sec, L"matchValueFont", gS.matchValueFont);
+    WriteIniInt(ini, sec, L"greenGraphs", gS.greenGraphs);
     WriteIniInt(ini, sec, L"graphColor", (int)StoreColor(gS.graphColor));
 
     WriteIniInt(ini, sec, L"cornerRadiusPx", ClampInt(gS.cornerRadiusPx, 0, 60));
