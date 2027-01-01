@@ -1,15 +1,16 @@
-#include "Includes.h"
 #include "Config.h"
+#include "Tools.h"
 
 // ============================================================================
 // Config.cpp — Settings + INI
 // ============================================================================
 
 Settings gS{};
-uint32_t gMetricEnabled = MET_CPU | MET_RAM | MET_GPU | MET_DISK | MET_NET; // default
-uint32_t gMetricGraphs = MET_CPU | MET_RAM | MET_GPU;                     // default
+constexpr uint32_t defaultMetrics = MET_CPU | MET_RAM | MET_GPU | MET_DISK | MET_NET;
+constexpr uint32_t defaultGraphs = MET_CPU | MET_RAM | MET_GPU;
+uint32_t gMetricEnabled = defaultMetrics;
+uint32_t gMetricGraphs = defaultGraphs;
 
-static int ClampInt(int v, int lo, int hi) { return (v < lo) ? lo : (v > hi) ? hi : v; }
 static DWORD StoreColor(COLORREF c) { return (DWORD)c; }
 static COLORREF ParseColor(DWORD v) { return (COLORREF)(v & 0x00FFFFFF); }
 
@@ -19,7 +20,8 @@ static int ReadIniInt(const std::wstring& ini, const wchar_t* sec, const wchar_t
 }
 static void WriteIniInt(const std::wstring& ini, const wchar_t* sec, const wchar_t* key, int v)
 {
-    wchar_t buf[64]; wsprintfW(buf, L"%d", v);
+    wchar_t buf[16]{};
+    swprintf_s(buf, L"%d", v);
     WritePrivateProfileStringW(sec, key, buf, ini.c_str());
 }
 static std::wstring ReadIniStr(const std::wstring& ini, const wchar_t* sec, const wchar_t* key, const wchar_t* defv)
@@ -107,6 +109,7 @@ std::wstring GetAppDataIniPath()
 
 void LoadSettings()
 {
+    gS = Settings{};
     gS.SetDefaultFonts();
     const std::wstring ini = GetAppDataIniPath();
     const wchar_t* sec = L"Widget";
@@ -145,7 +148,6 @@ void LoadSettings()
     gS.placement = ReadWidgetPosition(ini);
 
     gS.topmost = ReadIniInt(ini, sec, L"topmost", 1) != 0;
-    gS.draggable = ReadIniInt(ini, sec, L"draggable", 1) != 0;
     gS.dragMoveEnable = ReadIniInt(ini, sec, L"dragMoveEnable", 0) != 0;
 
     gS.clockSize = ClampInt(ReadIniInt(ini, sec, L"clockSize", 85), 40, 120);
@@ -155,9 +157,9 @@ void LoadSettings()
     gS.layout = (LayoutMode)ClampInt(ReadIniInt(ini, sec, L"layout", 0), 0, 1);
     gS.cornerRadiusPx = ClampInt(ReadIniInt(ini, sec, L"cornerRadiusPx", 0), 0, 60);
 
-    const auto savedMetrics = uint32_t(ReadIniInt(ini, sec, L"metricEnabled", int(gMetricEnabled)));
+    const auto savedMetrics = uint32_t(ReadIniInt(ini, sec, L"metricEnabled", int(defaultMetrics)));
     gMetricEnabled = savedMetrics & kAllMetrics;
-    gMetricGraphs = ReadIniInt(ini, sec, L"metricGraphs", int(gMetricGraphs & gMetricEnabled)) & kAllMetrics;
+    gMetricGraphs = ReadIniInt(ini, sec, L"metricGraphs", int(defaultGraphs & gMetricEnabled)) & kAllMetrics;
     // Older versions allowed an explicit graph selection on a hidden metric.
     gMetricEnabled |= gMetricGraphs;
     // Keep the widget usable if a profile only selected a retired reading.
@@ -187,8 +189,7 @@ void LoadSettings()
 
     // Gaming button and mode
     gS.showGamingBtn = ClampInt(ReadIniInt(ini, sec, L"showGamingBtn", gS.showGamingBtn), 0, 1);
-    // Legacy settings cannot establish a verified active session.
-    gS.autoSize = ReadIniInt(ini, sec, L"autoSize", 0) != 0;
+    gS.autoSize = ReadIniInt(ini, sec, L"autoSize", gS.autoSize) != 0;
 }
 
 void SaveSettings()
@@ -220,7 +221,6 @@ void SaveSettings()
     SaveWidgetPosition();
 
     WriteIniInt(ini, sec, L"topmost", gS.topmost ? 1 : 0);
-    WriteIniInt(ini, sec, L"draggable", gS.draggable ? 1 : 0);
     WriteIniInt(ini, sec, L"dragMoveEnable", gS.dragMoveEnable ? 1 : 0);
 
     WriteIniInt(ini, sec, L"layout", (int)gS.layout);

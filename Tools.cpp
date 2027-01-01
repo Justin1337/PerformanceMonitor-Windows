@@ -3,8 +3,6 @@
 #pragma comment(lib,"ole32.lib")
 #pragma comment(lib,"uuid.lib")
 
-#pragma comment(lib, "dwmapi.lib")
-#pragma comment(lib, "shell32.lib")
 #pragma comment(lib, "advapi32.lib")
 
 // ============================================================================
@@ -21,17 +19,6 @@ std::wstring GetExePath()
     if (!n || n >= buf.size()) return {};
     buf.resize(n);
     return buf;
-}
-
-// ============================================================================
-// Blur
-// ============================================================================
-void EnableBlurBehind(HWND hwnd, bool enable)
-{
-    DWM_BLURBEHIND bb{};
-    bb.dwFlags = DWM_BB_ENABLE;
-    bb.fEnable = enable ? TRUE : FALSE;
-    (void)DwmEnableBlurBehindWindow(hwnd, &bb);
 }
 
 // ============================================================================
@@ -56,7 +43,8 @@ bool PickFontDialog(HWND owner, LOGFONTW& ioLf)
     cf.lStructSize = sizeof(cf);
     cf.hwndOwner = owner;
     cf.lpLogFont = &ioLf;
-    cf.Flags = CF_INITTOLOGFONTSTRUCT | CF_SCREENFONTS | CF_EFFECTS;
+    // The widget supports scalable horizontal fonts. Colors are set per theme.
+    cf.Flags = CF_INITTOLOGFONTSTRUCT | CF_SCREENFONTS | CF_SCALABLEONLY | CF_NOVERTFONTS;
     return ChooseFontW(&cf) == TRUE;
 }
 
@@ -66,10 +54,9 @@ bool PickFontDialog(HWND owner, LOGFONTW& ioLf)
 static const wchar_t* kRunKeyPath = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 static const wchar_t* kRunValueName = L"MonitoringWidget";
 
-
 // Match the entire command without arguments. Preserve unrelated entries,
 // including executables with the same filename in another directory.
-bool IsOwnRunCommand(const std::wstring& cmd)
+static bool IsOwnRunCommand(const std::wstring& cmd)
 {
     const auto path = GetExePath();
     return !path.empty() && (!_wcsicmp(cmd.c_str(), (L"\"" + path + L"\"").c_str()) ||

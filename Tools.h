@@ -9,9 +9,6 @@ BYTE AlphaFromPct(int pct);
 
 std::wstring GetExePath();
 
-// Blur
-void EnableBlurBehind(HWND hwnd, bool enable);
-
 // Dialogs
 bool PickColorDialog(HWND owner, COLORREF& ioColor);
 bool PickFontDialog(HWND owner, LOGFONTW& ioLf);
@@ -20,5 +17,3 @@ bool PickFontDialog(HWND owner, LOGFONTW& ioLf);
 bool IsAutostartEnabled();
 bool StartupLinkMatches();
 bool SetAutostartEnabled(bool enable);
-
-bool IsOwnRunCommand(const std::wstring& cmd);

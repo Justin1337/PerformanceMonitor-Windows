@@ -87,6 +87,4 @@ enum CtrlId : int
 #define IDC_BTN_FONT_MAIN    4104
 #define IDC_BTN_FONT_GRAPH   4105
 
-// Drag/Topmost
-#define IDC_CHK_DRAG         4110
 #define IDC_CHK_TOPMOST      4111

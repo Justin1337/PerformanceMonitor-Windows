@@ -37,7 +37,7 @@ struct Settings
     int graphAlphaPct = 100;  // Graph alpha
 
     int updateMs = 1000;
-    bool autoSize = true;
+    bool autoSize = false;
 
     int winW = 220;
     int winH = 90;
@@ -48,7 +48,6 @@ struct Settings
     int cornerRadiusPx = 0;   // 0..60 (INI int)
 
     bool topmost = true;
-    bool draggable = true;
     bool dragMoveEnable = false;
 
     // Gaming button and mode
