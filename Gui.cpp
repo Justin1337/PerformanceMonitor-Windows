@@ -1,0 +1,1045 @@
+#include "Includes.h"
+#include "Gui.h"
+#include "Settings.h"
+#include "Tools.h"
+#include "Session.h"
+#include "Gaming.h"
+#include "Update.h"
+#include "Resource.h"
+#include <wtsapi32.h>
+#include <cmath>
+#pragma comment(lib, "wtsapi32.lib")
+
+static UINT taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
+static bool closing = false;
+static bool hidden = false;
+static GuiState* gGui = nullptr;
+static MetricsSnapshot gSnap{};
+
+// ------------------------- Helpers -----------------------------------------
+
+static COLORREF PickColorByCutoff(float v)
+{
+    return (v > (float)gS.cutoffPct) ? gS.warnColor : gS.textColor;
+}
+
+static int CountEnabledMetrics()
+{
+    int n = 0;
+    if (gMetricEnabled & MET_CPU)  n++;
+    if (gMetricEnabled & MET_RAM)  n++;
+    if (gMetricEnabled & MET_GPU)  n++;
+    if (gMetricEnabled & MET_DISK) n++;
+    if (gMetricEnabled & MET_NET) n++;
+    if (gMetricEnabled & MET_TEMP) n++;
+    if (gMetricEnabled & MET_CPU_TEMP) n++;
+    if (n <= 0) n = 1;
+    return n;
+}
+
+static bool AnyGraphEnabled()
+{
+    if (gMetricGraphs & MET_CPU)  return true;
+    if (gMetricGraphs & MET_RAM)  return true;
+    if (gMetricGraphs & MET_GPU)  return true;
+    if (gMetricGraphs & MET_DISK) return true;
+    if (gMetricGraphs & MET_NET) return true;
+    if (gMetricGraphs & (MET_TEMP|MET_CPU_TEMP)) return true;
+    return false;
+}
+
+static POINT PtFromLParamClient(LPARAM lParam)
+{
+    return POINT{
+        (int)(short)LOWORD(lParam),
+        (int)(short)HIWORD(lParam)
+    };
+}
+
+// ------------------------- Rounded window region ---------------------------
+
+static int gLastRgnW = -1;
+static int gLastRgnH = -1;
+static int gLastRgnR = -1;
+
+static void ApplyWidgetRegion(HWND hwnd)
+{
+    if (!hwnd) return;
+
+    RECT rc{};
+    GetClientRect(hwnd, &rc);
+    int W = rc.right - rc.left;
+    int H = rc.bottom - rc.top;
+
+    int r = gS.cornerRadiusPx;
+    if (r < 0) r = 0;
+    if (r > 60) r = 60;
+
+    if (W == gLastRgnW && H == gLastRgnH && r == gLastRgnR)
+        return;
+
+    if (W <= 0 || H <= 0) return;
+    HRGN region = r ? CreateRoundRectRgn(0, 0, W + 1, H + 1, 2*r, 2*r) : nullptr;
+    if (r && !region) return;
+    // The system owns the region only after SetWindowRgn succeeds.
+    if (!SetWindowRgn(hwnd, region, TRUE)) {
+        if (region) DeleteObject(region);
+        return;
+    }
+    gLastRgnW = W;
+    gLastRgnH = H;
+    gLastRgnR = r;
+}
+
+static void TrayAdd(HWND hwnd)
+{
+    if (!gGui || gGui->trayAdded) return;
+
+    // Shared resource owned by the module.
+    if (!gGui->trayIcon) gGui->trayIcon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_SMALL));
+    if (!gGui->trayIcon) gGui->trayIcon = LoadIconW(nullptr, IDI_APPLICATION);
+
+    NOTIFYICONDATAW nid{};
+    nid.cbSize = sizeof(nid);
+    nid.hWnd = hwnd;
+    nid.uID = TRAY_ID;
+    nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+    nid.uCallbackMessage = WM_TRAYICON;
+    nid.hIcon = gGui->trayIcon;
+    wcscpy_s(nid.szTip, L"Performance Monitor");
+
+    if (Shell_NotifyIconW(NIM_ADD, &nid))
+        gGui->trayAdded = true;
+}
+
+static void TrayRemove(HWND hwnd)
+{
+    if (!gGui || !gGui->trayAdded) return;
+
+    NOTIFYICONDATAW nid{};
+    nid.cbSize = sizeof(nid);
+    nid.hWnd = hwnd;
+    nid.uID = TRAY_ID;
+    Shell_NotifyIconW(NIM_DELETE, &nid);
+
+    gGui->trayAdded = false;
+}
+
+static void ShowContextMenu(HWND hwnd)
+{
+    HMENU menu = CreatePopupMenu();
+    if (!menu) return;
+
+    AppendMenuW(menu, MF_STRING, IDM_TRAY_SHOW_SETTINGS, L"Settings");
+    AppendMenuW(menu, MF_STRING, IDM_GAME, L"Gaming mode…");
+    AppendMenuW(menu, MF_STRING, IDM_HIDE, hidden ? L"Show widget" : L"Hide widget");
+    AppendMenuW(menu, MF_STRING, IDM_TRAY_CHECK_UPDATES, L"Check for updates…");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, IDM_TRAY_EXIT, L"Exit");
+
+    POINT pt{};
+    GetCursorPos(&pt);
+
+    SetForegroundWindow(hwnd);
+    TrackPopupMenu(menu, TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, nullptr);
+    DestroyMenu(menu);
+}
+
+// ------------------------- Graph History -----------------------------------
+
+static void DrawSparkline(Gdiplus::Graphics& g, const Ring& r, const Gdiplus::RectF& box, COLORREF c, BYTE alpha)
+{
+    if (r.count < 2) return;
+
+    Gdiplus::Pen pen(Gdiplus::Color(alpha, GetRValue(c), GetGValue(c), GetBValue(c)), 1.0f);
+    pen.SetLineJoin(Gdiplus::LineJoinRound);
+
+    const int n = r.count;
+    const auto first = r.Time(0);
+    const auto span = r.Time(n-1) - first;
+    if (span <= 0) return;
+    // Preserve elapsed time across missing samples.
+    Gdiplus::PointF prev{};
+    bool valid = false;
+    for (int i=0; i<n; ++i) {
+        const float v = r.Get(i);
+        if (!std::isfinite(v)) { valid = false; continue; }
+        const float x = box.X + box.Width * float(double(r.Time(i)-first) / span);
+        const float y = box.Y + box.Height * (1.0f - fminf(100.f, fmaxf(0.f,v))/100.f);
+        if (valid) g.DrawLine(&pen, prev, Gdiplus::PointF(x,y));
+        prev = { x,y };
+        valid = true;
+    }
+}
+
+// ------------------------- Render cache (Performance) -----------------------
+
+static int     gRcW = 0, gRcH = 0;
+static HDC     gRcMem = nullptr;
+static HBITMAP gRcDib = nullptr;
+static void* gRcBits = nullptr;
+static HGDIOBJ gRcOldBmp = nullptr;
+
+static void FreeRenderCache()
+{
+    if (gRcMem)
+    {
+        if (gRcOldBmp)
+        {
+            SelectObject(gRcMem, gRcOldBmp);
+            gRcOldBmp = nullptr;
+        }
+        DeleteDC(gRcMem);
+        gRcMem = nullptr;
+    }
+    if (gRcDib)
+    {
+        DeleteObject(gRcDib);
+        gRcDib = nullptr;
+    }
+    gRcBits = nullptr;
+    gRcW = gRcH = 0;
+}
+
+static void EnsureRenderCache(HDC screen, int W, int H)
+{
+    if (gRcMem && gRcDib && gRcBits && gRcW == W && gRcH == H)
+        return;
+
+    FreeRenderCache();
+
+    gRcMem = CreateCompatibleDC(screen);
+    if (!gRcMem) return;
+
+    BITMAPINFO bi{};
+    bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bi.bmiHeader.biWidth = W;
+    bi.bmiHeader.biHeight = -H;
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    bi.bmiHeader.biCompression = BI_RGB;
+
+    gRcDib = CreateDIBSection(screen, &bi, DIB_RGB_COLORS, &gRcBits, nullptr, 0);
+    if (!gRcDib || !gRcBits) { FreeRenderCache(); return; }
+    gRcW = W; gRcH = H;
+
+    gRcOldBmp = SelectObject(gRcMem, gRcDib);
+    if (!gRcOldBmp || gRcOldBmp == HGDI_ERROR) {
+        gRcOldBmp = nullptr;
+        FreeRenderCache();
+    }
+}
+
+// ------------------------- Gaming Button layout ----------------------------
+
+// Use the same DPI for measurement, drawing and hit testing.
+static int WidgetDpi()
+{
+    using DpiFn=UINT (WINAPI*)(HWND);
+    static auto dll=GetModuleHandleW(L"user32.dll");
+    static auto getDpi=dll ? reinterpret_cast<DpiFn>(GetProcAddress(dll,"GetDpiForWindow")) : nullptr;
+    UINT dpi=getDpi && gGui && gGui->hwndWidget ? getDpi(gGui->hwndWidget) : 96;
+    return ClampInt(static_cast<int>(dpi),96,384);
+}
+
+static int WidgetFontPx(const LOGFONTW& font)
+{
+    return MulDiv(-ClampInt(font.lfHeight,-72,-10),WidgetDpi(),96);
+}
+
+static int WidgetRowPx()
+{
+    int main=WidgetFontPx(gS.fontMain);
+    return gS.layout==LayoutMode::Vertical && AnyGraphEnabled() ?
+        MaxInt(main,WidgetFontPx(gS.fontGraph)) : main;
+}
+
+static void ComputeGamingButtonSizePx(int pxMain, int& outW, int& outH)
+{
+    int h = pxMain + 12;
+    int w = pxMain * 11;
+    if (w < 140) w = 140;
+    if (h < 24)  h = 24;
+    outW = w;
+    outH = h;
+}
+
+static RECT GetGamingButtonRect(int W, int H, int pxMain, int enabledCount, bool horizontal)
+{
+    const int pad = 8;
+
+    int bw = 0, bh = 0;
+    ComputeGamingButtonSizePx(pxMain, bw, bh);
+
+    RECT r{ 0,0,0,0 };
+
+    if (!gS.showGamingBtn)
+        return r;
+
+    if (horizontal)
+    {
+        int xRight = W - pad;
+        r.right = xRight;
+        r.left = xRight - bw;
+
+        r.top = pad;
+        r.bottom = r.top + bh;
+
+        if (r.bottom > H - pad)
+        {
+            r.bottom = H - pad;
+            r.top = r.bottom - bh;
+        }
+    }
+    else
+    {
+        r.left = pad;
+        r.right = W - pad;
+
+        r.bottom = H - pad;
+        r.top = r.bottom - bh;
+
+        if (r.top < pad) { r.top = pad; r.bottom = pad + bh; }
+    }
+
+    (void)enabledCount;
+    return r;
+}
+
+static bool RectIsZero(const RECT& r)
+{
+    return (r.left == 0 && r.right == 0 && r.top == 0 && r.bottom == 0);
+}
+
+static bool PtInRectClient(const RECT& r, int x, int y)
+{
+    return (x >= r.left && x < r.right && y >= r.top && y < r.bottom);
+}
+
+// ------------------------- Widget: desired size ----------------------------
+
+static void ComputeDesiredWidgetSize(int& outW, int& outH)
+{
+    const int pxMain = WidgetRowPx();
+
+    const int pad = 8;
+    const int gap = 6;
+    const int rowH = pxMain + 8;
+    const int graphW = 80;
+    const int labelPad = 10;
+
+    const int enabledCount = CountEnabledMetrics();
+    const bool horizontal = (gS.layout == LayoutMode::Horizontal);
+
+    int btnW = 0, btnH = 0;
+    ComputeGamingButtonSizePx(pxMain, btnW, btnH);
+
+    if (horizontal)
+    {
+        const int minCellW = MulDiv((gMetricEnabled & MET_NET) ? 250 : 165, pxMain, 18);
+        int metricsW = enabledCount * minCellW;
+        int wantBtnW = (gS.showGamingBtn != 0) ? (gap + btnW) : 0;
+
+        outW = pad * 2 + metricsW + wantBtnW;
+        outH = pad * 2 + MaxInt(rowH, (gS.showGamingBtn != 0) ? btnH : rowH);
+    }
+    else
+    {
+        outH = pad * 2 + enabledCount * rowH + (enabledCount - 1) * gap;
+
+        if (gS.showGamingBtn != 0)
+            outH += gap + btnH;
+
+        const int textBlockW = labelPad + MulDiv((gMetricEnabled & MET_NET) ? 255 : 180, pxMain, 18);
+        const bool wantGraph = AnyGraphEnabled();
+
+        outW = pad * 2 + textBlockW + (wantGraph ? (gap + graphW) : 0);
+
+        if (gS.showGamingBtn != 0)
+            outW = MaxInt(outW, pad * 2 + btnW);
+    }
+
+    outW = MaxInt(outW, 180);
+    outH = MaxInt(outH, 60);
+}
+
+// ------------------------- Render Widget -----------------------------------
+
+static void RenderWidget(HWND hwnd)
+{
+    RECT rc{};
+    GetClientRect(hwnd, &rc);
+
+    const int W = rc.right - rc.left;
+    const int H = rc.bottom - rc.top;
+    if (W <= 0 || H <= 0) return;
+
+    HDC screen = GetDC(nullptr);
+    if (!screen) return;
+    EnsureRenderCache(screen, W, H);
+    if (!gRcBits) { ReleaseDC(nullptr,screen); return; }
+
+    if (gRcBits)
+        memset(gRcBits, 0, (size_t)W * (size_t)H * 4);
+
+    Gdiplus::Graphics g(gRcMem);
+
+    g.SetCompositingMode(Gdiplus::CompositingModeSourceCopy);
+    {
+        Gdiplus::SolidBrush clear(Gdiplus::Color(0, 0, 0, 0));
+        g.FillRectangle(&clear, 0, 0, W, H);
+    }
+    g.SetCompositingMode(Gdiplus::CompositingModeSourceOver);
+    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+
+    const BYTE aBg = AlphaFromPct(gS.bgAlphaPct);
+    const BYTE aText = AlphaFromPct(gS.textAlphaPct);
+    const BYTE aGraph = AlphaFromPct(gS.graphAlphaPct);
+
+    int r = gS.cornerRadiusPx;
+    if (r < 0) r = 0;
+    if (r > 60) r = 60;
+
+    auto addRoundRect = [&](Gdiplus::GraphicsPath& path, float x, float y, float w, float h, float rad)
+        {
+            if (rad <= 0.0f)
+            {
+                path.AddRectangle(Gdiplus::RectF(x, y, w, h));
+                return;
+            }
+            float d = rad * 2.0f;
+            path.StartFigure();
+            path.AddArc(x, y, d, d, 180, 90);
+            path.AddArc(x + w - d, y, d, d, 270, 90);
+            path.AddArc(x + w - d, y + h - d, d, d, 0, 90);
+            path.AddArc(x, y + h - d, d, d, 90, 90);
+            path.CloseFigure();
+        };
+
+    Gdiplus::GraphicsPath roundPath;
+    addRoundRect(roundPath, 0.0f, 0.0f, (float)W, (float)H, (float)r);
+
+    // A nonzero alpha preserves hit testing with an invisible background.
+    {
+        const BYTE aHit = 1;
+        Gdiplus::SolidBrush hit(Gdiplus::Color(aHit, 0, 0, 0));
+        g.FillPath(&hit, &roundPath);
+    }
+
+    if (aBg > 0)
+    {
+        Gdiplus::SolidBrush bg(Gdiplus::Color(aBg,
+            GetRValue(gS.bgColor), GetGValue(gS.bgColor), GetBValue(gS.bgColor)));
+        g.FillPath(&bg, &roundPath);
+    }
+
+    // Border
+    if (gS.borderEnable && gS.borderPx > 0)
+    {
+        BYTE aBorder = (aBg > 0) ? aBg : aText;
+        if (aBorder > 0)
+        {
+            Gdiplus::Pen pen(
+                Gdiplus::Color(aBorder,
+                    GetRValue(gS.borderColor), GetGValue(gS.borderColor), GetBValue(gS.borderColor)),
+                (Gdiplus::REAL)gS.borderPx
+            );
+            g.DrawPath(&pen, &roundPath);
+        }
+    }
+
+    // Fonts
+    const int pxMain = WidgetRowPx();
+
+    const wchar_t* faceMain = (gS.fontMain.lfFaceName[0] ? gS.fontMain.lfFaceName : L"Segoe UI");
+    Gdiplus::FontFamily famMain(faceMain);
+
+    int styleMain = (gS.fontMain.lfWeight >= FW_BOLD) ? Gdiplus::FontStyleBold : Gdiplus::FontStyleRegular;
+    if (gS.fontMain.lfItalic) styleMain |= Gdiplus::FontStyleItalic;
+
+    Gdiplus::Font fontMain(famMain.IsAvailable()?&famMain:Gdiplus::FontFamily::GenericSansSerif(),
+        (Gdiplus::REAL)WidgetFontPx(gS.fontMain), styleMain, Gdiplus::UnitPixel);
+    Gdiplus::FontFamily famGraph(gS.fontGraph.lfFaceName);
+    int graphStyle = gS.fontGraph.lfWeight>=FW_BOLD ? Gdiplus::FontStyleBold : Gdiplus::FontStyleRegular;
+    if (gS.fontGraph.lfItalic) graphStyle |= Gdiplus::FontStyleItalic;
+    Gdiplus::Font fontGraph(famGraph.IsAvailable()?&famGraph:Gdiplus::FontFamily::GenericSansSerif(),
+        (Gdiplus::REAL)WidgetFontPx(gS.fontGraph),graphStyle,Gdiplus::UnitPixel);
+
+    // Items
+    struct Item { uint32_t bit; const wchar_t* label; float val; };
+    Item items[] = {
+        { MET_CPU, L"CPU", gSnap.cpu }, { MET_RAM, L"RAM", gSnap.ram },
+        { MET_GPU, L"GPU 3D", gSnap.gpu }, { MET_DISK, L"Disk", gSnap.disk },
+        { MET_NET, L"NET", gSnap.net }, { MET_TEMP, L"GPU temp", gSnap.temp },
+        { MET_CPU_TEMP, L"CPU temp", gSnap.cpuTemp }
+    };
+
+    int enabledCount = 0;
+    for (const auto& it : items) if (gMetricEnabled & it.bit) enabledCount++;
+    if (enabledCount <= 0) enabledCount = 1;
+
+    const int pad = 8;
+    const int gap = 6;
+    const int rowH = pxMain + 8;
+    const int graphW = 80;
+    const int labelPad = 10;
+
+    const bool horizontal = (gS.layout == LayoutMode::Horizontal);
+
+    RECT btnRc = GetGamingButtonRect(W, H, pxMain, enabledCount, horizontal);
+
+    auto drawOne = [&](int x, int y, int cellW, const Item& it)
+        {
+            COLORREF col = PickColorByCutoff(it.val);
+            Gdiplus::SolidBrush brText(Gdiplus::Color(aText, GetRValue(col), GetGValue(col), GetBValue(col)));
+
+            wchar_t buf[64]{};
+            if (it.bit == MET_NET && std::isfinite(gSnap.rxMbps) && std::isfinite(gSnap.txMbps))
+                swprintf_s(buf, L"↓ %.1f  ↑ %.1f Mbit/s", gSnap.rxMbps, gSnap.txMbps);
+            else if (!std::isfinite(it.val)) swprintf_s(buf,L"%s  –", it.label);
+            else swprintf_s(buf, (it.bit & (MET_TEMP|MET_CPU_TEMP)) ? L"%s  %.0f °C" : L"%s  %.0f %%", it.label, it.val);
+
+            int textW = cellW;
+
+            const bool wantGraph = (!horizontal && ((gMetricGraphs & it.bit) != 0));
+            if (wantGraph)
+                textW = MaxInt(10, cellW - graphW - gap);
+
+            Gdiplus::RectF rText((Gdiplus::REAL)(x + labelPad), (Gdiplus::REAL)y,
+                (Gdiplus::REAL)textW, (Gdiplus::REAL)rowH);
+
+            g.DrawString(buf, -1, wantGraph && famGraph.IsAvailable() &&
+                fontGraph.GetLastStatus()==Gdiplus::Ok ? &fontGraph : &fontMain, rText, nullptr, &brText);
+
+            if (wantGraph && HistForMetric(it.bit))
+            {
+                Gdiplus::RectF box((Gdiplus::REAL)(x + textW + gap), (Gdiplus::REAL)(y + 3),
+                    (Gdiplus::REAL)graphW, (Gdiplus::REAL)(rowH - 6));
+                DrawSparkline(g, *HistForMetric(it.bit), box, gS.graphColor, aGraph);
+            }
+        };
+
+    // Metrics
+    if (horizontal)
+    {
+        int btnW = 0, btnH = 0;
+        ComputeGamingButtonSizePx(pxMain, btnW, btnH);
+
+        int reserveBtn = (gS.showGamingBtn != 0) ? (gap + btnW) : 0;
+        int availMetrics = (W - pad * 2) - reserveBtn;
+        if (availMetrics < 60) availMetrics = 60;
+
+        int cellW = availMetrics / enabledCount;
+        if (cellW < 80) cellW = 80;
+
+        int x = pad;
+        int y = pad;
+
+        for (const auto& it : items)
+        {
+            if (!(gMetricEnabled & it.bit)) continue;
+            drawOne(x, y, cellW, it);
+            x += cellW;
+        }
+    }
+    else
+    {
+        int y = pad;
+        for (const auto& it : items)
+        {
+            if (!(gMetricEnabled & it.bit)) continue;
+            drawOne(0, y, W - pad * 2, it);
+            y += rowH + gap;
+        }
+    }
+
+    // Gaming Button (ALWAYS LAST)
+    if (gS.showGamingBtn != 0 && !RectIsZero(btnRc))
+    {
+        const bool custom = gS.gamingButtonColor != CLR_INVALID && !WidgetSettings::t.high;
+        const COLORREF background = custom ? gS.gamingButtonColor : gS.bgColor;
+        const BYTE aBtnBg = custom ? 255 : (aBg > 0 ? aBg : (BYTE)2);
+        const BYTE aBtnBd = aBtnBg;
+
+        int br = (gS.cornerRadiusPx > 0) ? (gS.cornerRadiusPx / 2) : 6;
+        if (br < 4) br = 4;
+        if (br > 14) br = 14;
+
+        Gdiplus::GraphicsPath bpath;
+        addRoundRect(bpath,
+            (float)btnRc.left, (float)btnRc.top,
+            (float)(btnRc.right - btnRc.left), (float)(btnRc.bottom - btnRc.top),
+            (float)br);
+
+        Gdiplus::SolidBrush bfill(Gdiplus::Color(aBtnBg,
+            GetRValue(background), GetGValue(background), GetBValue(background)));
+        g.FillPath(&bfill, &bpath);
+
+        Gdiplus::Pen bpen(Gdiplus::Color(aBtnBd,
+            GetRValue(gS.borderColor), GetGValue(gS.borderColor), GetBValue(gS.borderColor)), 1.0f);
+        g.DrawPath(&bpen, &bpath);
+
+        const COLORREF txt = custom ? Modern::buttonInk(background) :
+            Session::Active() ? RGB(0, 255, 0) : gS.textColor;
+        Gdiplus::SolidBrush btxt(Gdiplus::Color(aText, GetRValue(txt), GetGValue(txt), GetBValue(txt)));
+
+        const wchar_t* label = Gaming::Label();
+
+        Gdiplus::RectF tr((float)btnRc.left, (float)btnRc.top,
+            (float)(btnRc.right - btnRc.left), (float)(btnRc.bottom - btnRc.top));
+
+        Gdiplus::StringFormat fmt;
+        fmt.SetAlignment(Gdiplus::StringAlignmentCenter);
+        fmt.SetLineAlignment(Gdiplus::StringAlignmentCenter);
+        fmt.SetTrimming(Gdiplus::StringTrimmingNone);
+        fmt.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
+
+        g.DrawString(label, -1, &fontMain, tr, &fmt, &btxt);
+    }
+
+    // Commit layered
+    SIZE  szWnd{ W, H };
+    POINT ptSrc{ 0, 0 };
+
+    BLENDFUNCTION bf{};
+    bf.BlendOp = AC_SRC_OVER;
+    bf.SourceConstantAlpha = 255;
+    bf.AlphaFormat = AC_SRC_ALPHA;
+
+    g.Flush(Gdiplus::FlushIntentionSync);
+    UpdateLayeredWindow(hwnd, screen, nullptr, &szWnd, gRcMem, &ptSrc, 0, &bf, ULW_ALPHA);
+    ReleaseDC(nullptr, screen);
+}
+
+// Coalesce display changes during exclusive fullscreen transitions.
+namespace {
+constexpr UINT_PTR positionTimer=2;
+bool dragging{}, placing{}, settleAgain{};
+RECT dragStart{};
+SIZE requested{};
+
+void schedulePlacement(HWND hwnd, bool settle=true)
+{
+    if (closing || dragging) return;
+    settleAgain=settleAgain || settle;
+    SetTimer(hwnd,positionTimer,200,nullptr);
+}
+
+WidgetPlacement::Screen describe(HMONITOR monitor)
+{
+    MONITORINFOEXW info{};
+    info.cbSize=sizeof(info);
+    if (!GetMonitorInfoW(monitor,&info) || info.rcWork.left>=info.rcWork.right ||
+        info.rcWork.top>=info.rcWork.bottom) return {};
+    WidgetPlacement::Screen screen{info.rcWork,info.szDevice,{}};
+    DISPLAY_DEVICEW device{};
+    device.cb=sizeof(device);
+    // Use the device interface when Windows reports one.
+    for (DWORD i=0;EnumDisplayDevicesW(info.szDevice,i,&device,EDD_GET_DEVICE_INTERFACE_NAME);++i) {
+        if ((device.StateFlags & DISPLAY_DEVICE_ACTIVE) && *device.DeviceID) {
+            screen.id=device.DeviceID;
+            break;
+        }
+    }
+    return screen;
+}
+
+BOOL CALLBACK collectScreen(HMONITOR mon,HDC,LPRECT,LPARAM data)
+{
+    auto& displays=*reinterpret_cast<std::vector<WidgetPlacement::Screen>*>(data);
+    auto screen=describe(mon);
+    if (!screen.name.empty()) displays.push_back(std::move(screen));
+    return TRUE;
+}
+
+void desiredSize(int& width,int& height)
+{
+    ComputeDesiredWidgetSize(width,height);
+    if (!gS.autoSize) {
+        width=MaxInt(width,gS.winW);
+        height=MaxInt(height,gS.winH);
+    }
+}
+
+// Only a deliberate drag or initial migration changes the saved anchor.
+void ApplyWidgetRect(HWND hwnd, const POINT* manual=nullptr, HMONITOR draggedTo=nullptr)
+{
+    if (!hwnd || placing || dragging || closing) return;
+    const bool capture=manual || !gS.placement.valid();
+    const POINT wanted=manual ? *manual : POINT{gS.posX,gS.posY};
+    int width{},height{};
+    desiredSize(width,height);
+    WidgetPlacement::Screen screen;
+    if (capture) {
+        // Use the origin when the requested size spans several displays.
+        screen=describe(draggedTo ? draggedTo : MonitorFromPoint(wanted,MONITOR_DEFAULTTONEAREST));
+    } else {
+        std::vector<WidgetPlacement::Screen> displays;
+        EnumDisplayMonitors(nullptr,nullptr,collectScreen,reinterpret_cast<LPARAM>(&displays));
+        if (auto match=WidgetPlacement::find(displays,gS.placement)) screen=*match;
+        else screen=describe(MonitorFromPoint({0,0},MONITOR_DEFAULTTOPRIMARY));
+    }
+    if (screen.name.empty()) return;
+    const RECT& area=screen.work;
+    placing=true;
+    // Moving between monitors updates window DPI after SetWindowPos.
+    for (int pass=0;pass<2;++pass) {
+        const int dpi=WidgetDpi();
+        desiredSize(width,height);
+        requested={width,height};
+        width=std::min(width,int(area.right-area.left));
+        height=std::min(height,int(area.bottom-area.top));
+        auto reference=capture ? WidgetPlacement::capture(screen,wanted,width,height,dpi) : gS.placement;
+        const auto pt=WidgetPlacement::locate(reference,area,width,height,dpi);
+        if (!SetWindowPos(hwnd,gS.topmost?HWND_TOPMOST:HWND_NOTOPMOST,
+            pt.x,pt.y,width,height,SWP_NOACTIVATE)) {
+            requested={};
+            break;
+        }
+        if (dpi!=WidgetDpi() && pass==0) continue;
+        if (capture) {
+            gS.placement=reference;
+            gS.posX=pt.x;
+            gS.posY=pt.y;
+            if (manual) SaveWidgetPosition();
+        }
+        break;
+    }
+    placing=false;
+    ApplyWidgetRegion(hwnd);
+    if (gGui && gGui->hwndSettings && IsWindowVisible(gGui->hwndSettings))
+        WidgetSettings::position(gGui->hwndSettings);
+}
+} // namespace
+
+static LRESULT CALLBACK WidgetProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
+{
+    if (taskbarCreated && msg == taskbarCreated) {
+        TrayRemove(hwnd);
+        TrayAdd(hwnd);
+        if (hidden && gGui && !gGui->trayAdded) {
+            hidden=false;
+            ShowWindow(hwnd,SW_SHOWNOACTIVATE);
+            GuiRequestRedraw();
+        }
+        return 0;
+    }
+    switch (msg) {
+    case WM_CREATE:
+        TrayAdd(hwnd);
+        WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION);
+        if (!SetTimer(hwnd, kTimerId, 500, nullptr)) return -1;
+        return 0;
+
+    case WM_DPICHANGED:
+    {
+        // Commit a new anchor only after the drag ends.
+        const auto* r=reinterpret_cast<const RECT*>(lParam);
+        if (dragging && r)
+            SetWindowPos(hwnd,nullptr,r->left,r->top,r->right-r->left,r->bottom-r->top,
+                         SWP_NOZORDER|SWP_NOACTIVATE);
+        else if (!placing) schedulePlacement(hwnd);
+        return 0;
+    }
+    case WM_DISPLAYCHANGE:
+        schedulePlacement(hwnd);
+        MetricsReset();
+        return 0;
+    case WM_SETTINGCHANGE:
+        if (wParam==SPI_SETWORKAREA) schedulePlacement(hwnd);
+        break;
+    case WM_WTSSESSION_CHANGE:
+    case WM_POWERBROADCAST:
+        if (msg == WM_WTSSESSION_CHANGE || wParam == PBT_APMSUSPEND ||
+            wParam == PBT_APMRESUMEAUTOMATIC) {
+            Gaming::Stop();
+            MetricsReset();
+            schedulePlacement(hwnd);
+        }
+        return TRUE;
+    case WM_APP + 66:
+        Gaming::Focus();
+        return 0;
+
+    case WM_NCHITTEST:
+    {
+        LRESULT ht = DefWindowProcW(hwnd, msg, wParam, lParam);
+
+        if (ht == HTCLIENT && gS.dragMoveEnable)
+        {
+            POINT ptScreen{ (int)(short)LOWORD(lParam), (int)(short)HIWORD(lParam) };
+            POINT pt = ptScreen;
+            ScreenToClient(hwnd, &pt);
+
+            RECT rc{};
+            GetClientRect(hwnd, &rc);
+            int W = rc.right - rc.left;
+            int H = rc.bottom - rc.top;
+
+            const int pxMain = WidgetRowPx();
+
+            int enabledCount = CountEnabledMetrics();
+            const bool horizontal = (gS.layout == LayoutMode::Horizontal);
+
+            RECT brc = GetGamingButtonRect(W, H, pxMain, enabledCount, horizontal);
+            if (gS.showGamingBtn != 0 && !RectIsZero(brc) && PtInRectClient(brc, pt.x, pt.y))
+                return HTCLIENT;
+
+            return HTCAPTION;
+        }
+
+        return ht;
+    }
+
+    case WM_LBUTTONUP:
+    {
+        RECT rc{};
+        GetClientRect(hwnd, &rc);
+        int W = rc.right - rc.left;
+        int H = rc.bottom - rc.top;
+
+        const int pxMain = WidgetRowPx();
+
+        int enabledCount = CountEnabledMetrics();
+        const bool horizontal = (gS.layout == LayoutMode::Horizontal);
+
+        RECT brc = GetGamingButtonRect(W, H, pxMain, enabledCount, horizontal);
+        POINT pt = PtFromLParamClient(lParam);
+
+        if (gS.showGamingBtn != 0 && !RectIsZero(brc) && PtInRectClient(brc, pt.x, pt.y))
+        {
+            Gaming::Toggle(hwnd);
+            GuiRequestRedraw();
+        }
+        return 0;
+    }
+    case WM_TIMER:
+        if (wParam==positionTimer) {
+            KillTimer(hwnd,positionTimer);
+            if (!closing && !dragging) {
+                ApplyWidgetRect(hwnd);
+                GuiRequestRedraw();
+                // Windows can move windows again after the first notification.
+                if (settleAgain) {
+                    settleAgain=false;
+                    SetTimer(hwnd,positionTimer,1200,nullptr);
+                }
+            }
+            return 0;
+        }
+        if (wParam == kTimerId && !closing) {
+            const bool economy=hidden && !Gaming::Running() && !(Gaming::AutoEnabled() && Gaming::Pid());
+            const bool hadCpuTemp=(gMetricAvail & MET_CPU_TEMP)!=0;
+            const bool fresh=TickMetrics(gSnap,economy,Gaming::Pid(),!hidden);
+            if (hadCpuTemp!=((gMetricAvail & MET_CPU_TEMP)!=0) && gGui && IsWindowVisible(gGui->hwndSettings))
+                InvalidateRect(gGui->hwndSettings,nullptr,FALSE);
+            Gaming::Tick(hwnd,gSnap,fresh);
+            Update::Tick(hwnd,Gaming::Blocked());
+            if (!hidden && fresh) GuiRequestRedraw();
+        }
+        return 0;
+    case WM_QUERYENDSESSION:
+        return TRUE;
+    case WM_ENDSESSION:
+        if (!wParam) return 0;
+        [[fallthrough]];
+    case WM_CLOSE:
+        // Keep window handles valid until the workers stop.
+        if (!closing) {
+            closing = true;
+            KillTimer(hwnd, kTimerId);
+            Gaming::Stop();
+            PostQuitMessage(0);
+        }
+        return 0;
+
+    case WM_TRAYICON:
+        if (lParam == WM_RBUTTONUP || lParam == WM_CONTEXTMENU)
+        {
+            ShowContextMenu(hwnd);
+            return 0;
+        }
+        if (lParam == WM_LBUTTONDBLCLK)
+        {
+            if (gGui && gGui->hwndSettings)
+            {
+                BOOL vis = IsWindowVisible(gGui->hwndSettings);
+                if(vis) WidgetSettings::close(gGui->hwndSettings);
+                else WidgetSettings::show(gGui->hwndSettings);
+            }
+            return 0;
+        }
+        return 0;
+
+    case WM_NCLBUTTONDBLCLK:
+    case WM_LBUTTONDBLCLK:
+        if (gGui && gGui->hwndSettings) WidgetSettings::show(gGui->hwndSettings);
+        return 0;
+    // The draggable widget returns HTCAPTION. Handle its non-client mouse
+    // messages here so Windows cannot substitute the system window menu.
+    case WM_NCRBUTTONDOWN:
+    case WM_NCRBUTTONDBLCLK:
+        return 0;
+    case WM_NCRBUTTONUP:
+    case WM_RBUTTONUP:
+    case WM_CONTEXTMENU:
+        ShowContextMenu(hwnd);
+        return 0;
+
+    case WM_COMMAND:
+        switch (LOWORD(wParam))
+        {
+        case IDM_TRAY_SHOW_SETTINGS:
+            if (gGui && gGui->hwndSettings) WidgetSettings::show(gGui->hwndSettings);
+            return 0;
+        case IDM_TRAY_CHECK_UPDATES:
+            Update::Request(hwnd,Gaming::Blocked());
+            return 0;
+        case IDM_GAME:
+            Gaming::Menu(hwnd);
+            GuiRequestRedraw();
+            return 0;
+        case IDM_HIDE:
+            if (gGui && gGui->trayAdded) {
+                hidden = !hidden;
+                ShowWindow(hwnd,hidden ? SW_HIDE : SW_SHOWNOACTIVATE);
+                if (!hidden) GuiRequestRedraw();
+            }
+            return 0;
+        case IDM_TRAY_EXIT:
+            PostMessageW(hwnd, WM_CLOSE,0,0);
+            return 0;
+        }
+        break;
+
+    case WM_ENTERSIZEMOVE:
+        KillTimer(hwnd,positionTimer);
+        settleAgain=false;
+        dragging=GetWindowRect(hwnd,&dragStart)!=FALSE;
+        return 0;
+
+    case WM_SIZE:
+    case WM_MOVE:
+        // A move initiated by the OS must not overwrite the saved anchor.
+        if (!dragging && !placing && gGui && gGui->hwndWidget && !IsIconic(hwnd))
+            schedulePlacement(hwnd,false);
+        return 0;
+
+    case WM_EXITSIZEMOVE:
+    {
+        RECT wr{};
+        const bool changed=dragging && GetWindowRect(hwnd,&wr) &&
+            (wr.left!=dragStart.left || wr.top!=dragStart.top);
+        dragging=false;
+        const POINT pt{wr.left,wr.top};
+        ApplyWidgetRect(hwnd,changed?&pt:nullptr,changed?MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST):nullptr);
+        GuiRequestRedraw();
+        return 0;
+    }
+
+    case WM_DESTROY:
+        KillTimer(hwnd, kTimerId);
+        KillTimer(hwnd,positionTimer);
+        WTSUnRegisterSessionNotification(hwnd);
+        TrayRemove(hwnd);
+        PostQuitMessage(0);
+        return 0;
+    }
+
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
+// ============================================================================
+// Public API
+// ============================================================================
+
+bool GuiInit(HINSTANCE hInst, GuiState& io)
+{
+    gGui = &io;
+    Modern::customButtonColor = gS.buttonColor;
+
+    INITCOMMONCONTROLSEX icc{ sizeof(icc), ICC_STANDARD_CLASSES | ICC_WIN95_CLASSES };
+    InitCommonControlsEx(&icc);
+
+    // Register Widget
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(wc);
+    wc.hInstance = hInst;
+    wc.lpfnWndProc = WidgetProc;
+    wc.style = CS_DBLCLKS;
+    wc.lpszClassName = kWidgetClass;
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    if (!RegisterClassExW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
+        return false;
+
+    // Register Settings
+    WNDCLASSEXW sc{};
+    sc.cbSize = sizeof(sc);
+    sc.hInstance = hInst;
+    sc.lpfnWndProc = WidgetSettings::proc;
+    sc.lpszClassName = kSettingsClass;
+    sc.hbrBackground = GetSysColorBrush(COLOR_BTNFACE);
+    sc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    if (!RegisterClassExW(&sc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
+        return false;
+
+    // Widget window
+    io.hwndWidget = CreateWindowExW(
+        WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_LAYERED,
+        kWidgetClass, L"Performance Monitor",
+        WS_POPUP,
+        gS.posX, gS.posY, gS.winW, gS.winH,
+        nullptr, nullptr, hInst, nullptr);
+
+    if (!io.hwndWidget) return false;
+
+    // Settings window (owned toolwindow)
+    DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN;
+
+    io.hwndSettings = CreateWindowExW(
+        WS_EX_TOOLWINDOW | WS_EX_CONTROLPARENT,
+        kSettingsClass,
+        L"Performance Monitor",
+        style,
+        gS.posX, gS.posY, 460, 530,
+        io.hwndWidget,
+        nullptr, hInst, nullptr
+    );
+
+    if (!io.hwndSettings) return false;
+    ApplyWidgetRect(io.hwndWidget);
+
+    ShowWindow(io.hwndWidget, SW_SHOWNOACTIVATE);
+    UpdateWindow(io.hwndWidget);
+
+    TickMetrics(gSnap);
+
+    GuiRequestRedraw();
+
+    return true;
+}
+
+void GuiShutdown(GuiState& io)
+{
+    if (io.hwndSettings) { DestroyWindow(io.hwndSettings); io.hwndSettings = nullptr; }
+    if (io.hwndWidget) { DestroyWindow(io.hwndWidget);   io.hwndWidget = nullptr; }
+
+    io.trayIcon = nullptr;
+    io.trayAdded = false;
+
+    FreeRenderCache();
+
+    gGui = nullptr;
+}
+
+void GuiRequestRedraw()
+{
+    if (!gGui || !gGui->hwndWidget) return;
+
+    int wantW{},wantH{};
+    desiredSize(wantW,wantH);
+    if (!dragging && (wantW!=requested.cx || wantH!=requested.cy))
+        ApplyWidgetRect(gGui->hwndWidget);
+    ApplyWidgetRegion(gGui->hwndWidget);
+    if (!hidden) RenderWidget(gGui->hwndWidget);
+}

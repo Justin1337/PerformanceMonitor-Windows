@@ -1,0 +1,38 @@
+#include "resource.h"
+#include "Version.h"
+#include <windows.h>
+
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION LM_VERSION_NUM
+ PRODUCTVERSION LM_VERSION_NUM
+ FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+#ifdef _DEBUG
+ FILEFLAGS VS_FF_DEBUG
+#else
+ FILEFLAGS 0
+#endif
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+ FILESUBTYPE 0
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileDescription", "PerformanceMonitor-Windows"
+            VALUE "FileVersion", LM_VERSION
+            VALUE "OriginalFilename", "Monitoring.exe"
+            VALUE "ProductName", "PerformanceMonitor-Windows"
+            VALUE "ProductVersion", LM_VERSION
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END
+
+IDI_MONITORING ICON "Monitoring.ico"
+IDI_SMALL ICON "small.ico"

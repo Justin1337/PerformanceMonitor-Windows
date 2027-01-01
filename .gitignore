@@ -1,0 +1,35 @@
+# Visual Studio and MSBuild
+.vs/
+**/Debug/
+**/Release/
+**/x64/
+**/x86/
+**/Win32/
+**/ipch/
+*.user
+*.suo
+*.obj
+*.pch
+*.pdb
+*.ilk
+*.exe
+*.dll
+*.tlog
+*.VC.db
+
+# Local diagnostics, experiments and signing material
+/tests/
+/scratch/
+/artifacts/
+*.log
+*.ini
+*.csv
+*.etl
+*.dmp
+*.key
+*.pfx
+*.p12
+*.pem
+*.sig
+*.bak
+*.tmp

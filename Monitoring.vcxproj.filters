@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <ClInclude Include="Legacy.h" />
+    <ClInclude Include="UpdateKey.h" />
+    <ClInclude Include="Profiles.h" />
+    <ClInclude Include="Session.h" />
+    <ClInclude Include="Update.h" />
+    <ClInclude Include="Version.h" />
+    <ClInclude Include="Config.h" />
+    <ClInclude Include="Enums.h" />
+    <ClInclude Include="Gaming.h" />
+    <ClInclude Include="Gui.h" />
+    <ClInclude Include="WidgetPlacement.h" />
+    <ClInclude Include="Diagnosis.h" />
+    <ClInclude Include="CpuTemperature.h" />
+    <ClInclude Include="Modern.h" />
+    <ClInclude Include="GamePicker.h" />
+    <ClInclude Include="Settings.h" />
+    <ClInclude Include="Includes.h" />
+    <ClInclude Include="Metrics.h" />
+    <ClInclude Include="Monitoring.h" />
+    <ClInclude Include="Resource.h" />
+    <ClInclude Include="SteamDetect.h" />
+    <ClInclude Include="SystemProfile.h" />
+    <ClInclude Include="Tools.h" />
+    <ClCompile Include="Legacy.cpp" />
+    <ClCompile Include="Profiles.cpp" />
+    <ClCompile Include="Session.cpp" />
+    <ClCompile Include="Update.cpp" />
+    <ClCompile Include="Config.cpp" />
+    <ClCompile Include="Gaming.cpp" />
+    <ClCompile Include="Gui.cpp" />
+    <ClCompile Include="Metrics.cpp" />
+    <ClCompile Include="Monitoring.cpp" />
+    <ClCompile Include="SteamDetect.cpp" />
+    <ClCompile Include="SystemProfile.cpp" />
+    <ClCompile Include="Tools.cpp" />
+    <ResourceCompile Include="Monitoring.rc" />
+    <Image Include="Monitoring.ico" />
+    <Image Include="small.ico" />
+  </ItemGroup>
+</Project>

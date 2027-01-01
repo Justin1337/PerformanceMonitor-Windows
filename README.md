@@ -1,0 +1,79 @@
+# Performance Monitor for Windows
+
+A small native Windows widget for CPU, memory, GPU, disk, network and temperature readings. Keep it on a second screen, choose the metrics you want and choose which games use Gaming mode.
+
+[Download the latest release](https://github.com/Justin1337/PerformanceMonitor-Windows/releases/latest)
+
+## Get started
+
+1. Download the `win-x64.exe` asset for 64-bit Windows or `win-x86.exe` for 32-bit Windows. The executable runs without an installer.
+2. Save it in its own folder. For a permanent installation, name it `Monitoring.exe` before setting up shortcuts. Run it as your usual Windows user.
+3. Right-click anywhere on the widget or its notification area icon and choose **Settings**.
+
+| Tab | Controls |
+| --- | --- |
+| Metrics | Use **Show** to display a reading. Use **Graph** to add a history line in vertical layout. |
+| Appearance | Adjust colors, opacity, corners and fonts for values with or without graphs. |
+| Behavior | Choose the layout, automatic sizing, dragging, always-on-top, Gaming button and Windows startup. |
+
+Under **Appearance → Colors**, choose **Buttons** to set the color of active switches and primary buttons. Choose **Gaming** to give the widget's Gaming button its own background. Text changes between black and white for contrast. **Reset buttons** restores the Windows accent and the original Gaming button background without changing other colors.
+
+Drag the widget to the desired display. It remembers its location relative to the monitor and adjusts when the available desktop changes. Settings opens beside the widget or above or below it when space is limited. **Hide widget** keeps the app in the notification area. Choose **Exit** to stop it.
+
+## Temperature readings
+
+Turn on **CPU temperature** in **Settings → Metrics**. The widget queries Windows directly for a CPU sensor or a thermal zone explicitly named for the processor. A firmware zone can differ from the CPU package or individual core temperatures. When several matching sensors use the same source, the widget displays the warmest reading.
+
+A dash means Windows has no usable reading. Some PCs expose only unnamed motherboard zones or sensor descriptions without live values. The widget skips those entries and retries automatically. It does not install a driver or service or require a separate monitoring app.
+
+GPU temperature requires a matching NVIDIA device and NVML in the Windows system directory.
+
+## Gaming mode
+
+Click the widget's **Gaming** button the first time you enable Auto. To edit your choices later, right-click the widget and open **Gaming mode → Manage games**.
+
+| Mode | Which games use Auto? |
+| --- | --- |
+| Selected games | Only the games you check. A new game stays off until you select it. |
+| All games | Recognized games, including new installations. Uncheck any game to exclude it. |
+
+The picker reads local Steam, Epic Games, GOG and Ubisoft Connect installation records. Search by game or launcher, then click a row or press Space to toggle it. You can change the suggested executable if a game ships with several versions. **Browse** adds an unlisted game. Selecting games leaves them closed.
+
+Auto follows the eligible game in the foreground by its full executable path. When you switch games, it restores the previous game's priority and starts a fresh measurement window. In **All games** mode, an unrecognized foreground program can trigger a background library refresh at most once per minute.
+
+After about 30 seconds of usable samples, Auto can temporarily raise the game from Normal to Above Normal priority. This requires sustained CPU contention on AC power and a confirmed match between the game and its graphics adapter. A second instance, missing readings or a GPU bottleneck can prevent activation. Auto preserves the Windows power plan. Results depend on the workload.
+
+Turning Auto off, leaving the game or ending the session restores the previous priority. A recovery helper tracks changes in case the widget closes unexpectedly.
+
+## Updates and local data
+
+Choose **Check for updates** from the right-click menu. The widget contacts this project's public GitHub Releases API. It checks the release manifest signature, executable checksum, product, version and architecture before offering **Install**. Update checks wait during active gaming sessions.
+
+If Windows protects the installation folder, open **Releases**, exit the widget and replace the executable manually, keeping the existing filename. The `.manifest.txt` and `.sig` files are for the updater. The signature covers the release manifest and is separate from Windows Authenticode.
+
+| Location | Contents |
+| --- | --- |
+| `%APPDATA%\MonitoringWidget` | Widget settings, selected games, exclusions and Auto preference |
+| `%LOCALAPPDATA%\MonitoringWidget` | Priority recovery data |
+| `%LOCALAPPDATA%\MonitoringWidget-Update-<architecture>` | Downloaded update files |
+
+Game discovery and sensor sampling run locally. Update requests do not include the list of games or sensor readings.
+
+## Build from source
+
+Use Visual Studio 2022 with Desktop development with C++, the MSVC v143 x64/x86 tools and a Windows SDK. Open `Monitoring.sln` or run the following commands in PowerShell 7 from the repository root.
+
+```powershell
+.\scripts\Build.ps1 -Platform x64 -Configuration Release
+.\scripts\Build.ps1 -Platform x86 -Configuration Release
+```
+
+Each command rebuilds the solution and verifies the output's product information. Outputs are `x64\Release\Monitoring.exe` and `Release\Monitoring.exe`.
+
+### Maintainer packaging
+
+After verifying both Release builds, run `.\scripts\Package.ps1 -Tag v1.2.0 -SigningThumbprint $thumbprint` with the tag matching `Version.h`. The signing certificate must be in the current user's Windows certificate store and match the public key in `UpdateKey.h`. The script packages the existing binaries with a signed manifest for each architecture under `artifacts\<tag>`. Publish all six files together as a stable release.
+
+## License
+
+[GNU Affero General Public License, version 3](LICENSE.txt)
