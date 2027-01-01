@@ -15,6 +15,8 @@
     <ClInclude Include="Diagnosis.h" />
     <ClInclude Include="CpuTemperature.h" />
     <ClInclude Include="Modern.h" />
+    <ClInclude Include="DesktopColor.h" />
+    <ClInclude Include="Palette.h" />
     <ClInclude Include="GamePicker.h" />
     <ClInclude Include="Settings.h" />
     <ClInclude Include="Includes.h" />

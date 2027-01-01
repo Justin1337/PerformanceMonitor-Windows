@@ -46,7 +46,7 @@ inline int fit(HWND owner,int w,int h) {
     RECT a=workArea(owner);
     return std::max(1,std::min({int(dpi(owner)),(width(a)-30)*96/w,(height(a)-76)*96/h}));
 }
-inline void place(HWND h,HWND owner,int w,int tall) {
+inline void place(HWND h,HWND owner,int w,int tall,const RECT* keep=nullptr) {
     RECT anchor{}; GetWindowRect(owner,&anchor);
     RECT r=rect(0,0,w,tall);
     auto style=DWORD(GetWindowLongPtrW(h,GWL_STYLE));
@@ -55,7 +55,14 @@ inline void place(HWND h,HWND owner,int w,int tall) {
     static auto adjust=reinterpret_cast<Fn>(GetProcAddress(GetModuleHandleW(L"user32.dll"),"AdjustWindowRectExForDpi"));
     if (!adjust || !adjust(&r,style,FALSE,ex,dpi(owner))) AdjustWindowRectEx(&r,style,FALSE,ex);
     RECT target=adjacent(workArea(owner),anchor,width(r),height(r),MulDiv(10,dpi(owner),96));
-    SetWindowPos(h,nullptr,target.left,target.top,width(target),height(target),SWP_NOACTIVATE|SWP_NOZORDER);
+    if (keep) {
+        const auto desk=workArea(owner);
+        target=rect(std::clamp(int(keep->left),int(desk.left),int(desk.right)-width(target)),
+            std::clamp(int(keep->top),int(desk.top),int(desk.bottom)-height(target)),width(target),height(target));
+    }
+    RECT current{};
+    if (!GetWindowRect(h,&current) || !EqualRect(&current,&target))
+        SetWindowPos(h,nullptr,target.left,target.top,width(target),height(target),SWP_NOACTIVATE|SWP_NOZORDER);
 }
 inline void fill(HDC dc,RECT r,COLORREF c) {
     SetDCBrushColor(dc,c); FillRect(dc,&r,(HBRUSH)GetStockObject(DC_BRUSH));
@@ -83,6 +90,14 @@ inline void text(HDC dc,HFONT font,const std::wstring& label,RECT r,COLORREF c,U
 }
 // The UI thread shares the selected color between the widget's dialogs.
 inline COLORREF customButtonColor=CLR_INVALID;
+inline int colorMode=0;
+inline bool darkMode() {
+    if (colorMode) return colorMode==2;
+    DWORD light=1,bytes=sizeof(light);
+    RegGetValueW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+        L"AppsUseLightTheme",RRF_RT_REG_DWORD,nullptr,&light,&bytes);
+    return light==0;
+}
 inline double luminance(COLORREF c) {
     auto linear=[](BYTE channel) {
         double x=channel/255.;
@@ -95,14 +110,13 @@ inline COLORREF buttonInk(COLORREF background) {
     return light/.05 >= 1.05/light ? RGB(0,0,0) : RGB(255,255,255);
 }
 // Small indicators and text need contrast against the surrounding surface.
-inline COLORREF accentColor(bool dark) {
-    DWORD c=customButtonColor;
-    if(c==CLR_INVALID) {
-        DWORD bytes=sizeof(c);
-        if(RegGetValueW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\DWM",L"AccentColor",
-            RRF_RT_REG_DWORD,nullptr,&c,&bytes)!=ERROR_SUCCESS) c=RGB(0,103,192);
-    }
-    c&=0xffffff;
+inline COLORREF systemAccent() {
+    DWORD c{},bytes=sizeof(c);
+    if(RegGetValueW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\DWM",L"AccentColor",
+        RRF_RT_REG_DWORD,nullptr,&c,&bytes)!=ERROR_SUCCESS) c=RGB(0,103,192);
+    return c & 0xffffff;
+}
+inline COLORREF legibleAccent(COLORREF c,bool dark) {
     auto adjust=[dark](int v){return (v*86+(dark?255:0)*14)/100;};
     for(int pass=0;pass<10;++pass) {
         const double lum=luminance(c);
@@ -110,6 +124,9 @@ inline COLORREF accentColor(bool dark) {
         c=RGB(adjust(GetRValue(c)),adjust(GetGValue(c)),adjust(GetBValue(c)));
     }
     return c;
+}
+inline COLORREF accentColor(bool dark) {
+    return legibleAccent(customButtonColor==CLR_INVALID ? systemAccent() : customButtonColor,dark);
 }
 inline COLORREF buttonColor(bool dark) {
     return customButtonColor==CLR_INVALID ? accentColor(dark) : customButtonColor;
@@ -144,12 +161,9 @@ struct Theme {
     }
     void init(HWND h,int s) {
         clear(); scale=s;
-        DWORD light=1,bytes=sizeof(light);
-        RegGetValueW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
-            L"AppsUseLightTheme",RRF_RT_REG_DWORD,nullptr,&light,&bytes);
         HIGHCONTRASTW hc{sizeof(hc)};
         high=SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(hc),&hc,0) && (hc.dwFlags&HCF_HIGHCONTRASTON);
-        dark=!light && !high;
+        dark=darkMode() && !high;
         bg=dark?RGB(32,32,32):RGB(243,243,243);
         surface=dark?RGB(43,43,43):RGB(255,255,255);
         fg=dark?RGB(245,245,245):RGB(26,26,26);

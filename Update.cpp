@@ -735,10 +735,7 @@ void appearance()
     HIGHCONTRASTW hc{};
     hc.cbSize = sizeof hc;
     ui.contrast = SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof hc,&hc,0) && (hc.dwFlags & HCF_HIGHCONTRASTON);
-    DWORD light = 1, bytes = sizeof light;
-    RegGetValueW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
-        L"AppsUseLightTheme",RRF_RT_REG_DWORD,nullptr,&light,&bytes);
-    ui.dark = !ui.contrast && !light;
+    ui.dark = !ui.contrast && Modern::darkMode();
     auto theme = [](int system, COLORREF day, COLORREF night) {
         return ui.contrast ? GetSysColor(system) : ui.dark ? night : day;
     };
@@ -1235,7 +1232,7 @@ bool Busy() { return job.joinable() || installing; }
 void RefreshColors()
 {
     if (!IsWindow(dialog)) return;
-    accentColors();
+    appearance();
     RedrawWindow(dialog,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);
 }
 

@@ -13,12 +13,21 @@ A small native Windows widget for CPU, memory, GPU, disk, network and temperatur
 | Tab | Controls |
 | --- | --- |
 | Metrics | Use **Show** to display a reading. Use **Graph** to add a history line in vertical layout. |
+| Themes | Select System, Light or Dark and preview the widget palettes. |
 | Appearance | Adjust colors, opacity, corners and fonts for values with or without graphs. |
 | Behavior | Choose the layout, automatic sizing, dragging, always-on-top, Gaming button and Windows startup. |
 
+### Themes and colors
+
+**System** follows the Windows app theme. **Light** and **Dark** apply to the widget presets, settings, game picker and updates. Windows High Contrast takes precedence.
+
+- **Ocean**, **Mint**, **Iris** and **Sunset** have matching light and dark colors for the background, readings, charts and buttons.
+- **Desktop** uses the wallpaper on the widget's display. The app samples a small copy of a local still image or uses the Windows desktop color. It falls back to the Windows accent for unavailable images, slideshows and unsupported formats. Wallpaper processing stays on your PC. No screen capture is involved.
+- **Custom** preserves your widget colors when you switch modes. Existing color settings are loaded here on upgrade. Choosing a preset leaves your custom colors intact. Editing a color under **Appearance** copies the visible palette into Custom and applies the edit. Presets have their own background opacity.
+
 Under **Appearance → Colors**, choose **Buttons** to set the color of active switches and primary buttons. Choose **Gaming** to give the widget's Gaming button its own background. Text changes between black and white for contrast. **Reset buttons** restores the Windows accent and the original Gaming button background without changing other colors.
 
-Drag the widget to the desired display. It remembers its location relative to the monitor and adjusts when the available desktop changes. Settings opens beside the widget or above or below it when space is limited. **Hide widget** keeps the app in the notification area. Choose **Exit** to stop it.
+Drag the widget to the desired display. It remembers its location relative to the monitor and adjusts when the available desktop changes. Settings opens beside the widget or above or below it when space is limited. The panel stays in place while you change metrics, graphs, layout or colors. Close and reopen it to position it next to the widget again. **Hide widget** keeps the app in the notification area. Choose **Exit** to stop it.
 
 ## Temperature readings
 
@@ -74,7 +83,7 @@ Each command rebuilds the solution and verifies the output's product information
 
 ### Maintainer packaging
 
-After verifying both Release builds, run `.\scripts\Package.ps1 -Tag v1.2.0 -SigningThumbprint $thumbprint` with the tag matching `Version.h`. The signing certificate must be in the current user's Windows certificate store and match the public key in `UpdateKey.h`. The script packages the existing binaries with a signed manifest for each architecture under `artifacts\<tag>`. Publish all six files together as a stable release.
+After verifying both Release builds, run `.\scripts\Package.ps1 -Tag v1.3.0 -SigningThumbprint $thumbprint` with the tag matching `Version.h`. The signing certificate must be in the current user's Windows certificate store and match the public key in `UpdateKey.h`. The script packages the existing binaries with a signed manifest for each architecture under `artifacts\<tag>`. Publish all six files together as a stable release.
 
 ## License
 

@@ -17,6 +17,10 @@ struct Settings
     COLORREF bgColor = RGB(0, 0, 0);
     COLORREF graphColor = RGB(230, 230, 230);
 
+    // Modes follow Windows, force light, or force dark. The custom colors
+    // stay in the profile when a paired palette is selected.
+    int colorMode = 0, palette = 0, presetOpacity = 90;
+
     // CLR_INVALID follows the Windows accent or the widget background.
     COLORREF buttonColor = CLR_INVALID;
     COLORREF gamingButtonColor = CLR_INVALID;

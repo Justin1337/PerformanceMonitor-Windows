@@ -20,7 +20,7 @@ static MetricsSnapshot gSnap{};
 
 static COLORREF PickColorByCutoff(float v)
 {
-    return (v > (float)gS.cutoffPct) ? gS.warnColor : gS.textColor;
+    return (v > (float)gS.cutoffPct) ? Palette::active.alert : Palette::active.text;
 }
 
 static int CountEnabledMetrics()
@@ -392,9 +392,10 @@ static void RenderWidget(HWND hwnd)
     g.SetCompositingMode(Gdiplus::CompositingModeSourceOver);
     g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
 
-    const BYTE aBg = AlphaFromPct(gS.bgAlphaPct);
-    const BYTE aText = AlphaFromPct(gS.textAlphaPct);
-    const BYTE aGraph = AlphaFromPct(gS.graphAlphaPct);
+    const bool high=WidgetSettings::t.high;
+    const BYTE aBg = high ? 255 : AlphaFromPct(Palette::opacity());
+    const BYTE aText = high ? 255 : AlphaFromPct(gS.textAlphaPct);
+    const BYTE aGraph = high ? 255 : AlphaFromPct(gS.graphAlphaPct);
 
     int r = gS.cornerRadiusPx;
     if (r < 0) r = 0;
@@ -429,7 +430,7 @@ static void RenderWidget(HWND hwnd)
     if (aBg > 0)
     {
         Gdiplus::SolidBrush bg(Gdiplus::Color(aBg,
-            GetRValue(gS.bgColor), GetGValue(gS.bgColor), GetBValue(gS.bgColor)));
+            GetRValue(Palette::active.panel), GetGValue(Palette::active.panel), GetBValue(Palette::active.panel)));
         g.FillPath(&bg, &roundPath);
     }
 
@@ -441,7 +442,7 @@ static void RenderWidget(HWND hwnd)
         {
             Gdiplus::Pen pen(
                 Gdiplus::Color(aBorder,
-                    GetRValue(gS.borderColor), GetGValue(gS.borderColor), GetBValue(gS.borderColor)),
+                    GetRValue(Palette::active.border), GetGValue(Palette::active.border), GetBValue(Palette::active.border)),
                 (Gdiplus::REAL)gS.borderPx
             );
             g.DrawPath(&pen, &roundPath);
@@ -515,7 +516,7 @@ static void RenderWidget(HWND hwnd)
             {
                 Gdiplus::RectF box((Gdiplus::REAL)(x + textW + gap), (Gdiplus::REAL)(y + 3),
                     (Gdiplus::REAL)graphW, (Gdiplus::REAL)(rowH - 6));
-                DrawSparkline(g, *HistForMetric(it.bit), box, gS.graphColor, aGraph);
+                DrawSparkline(g, *HistForMetric(it.bit), box, Palette::active.graph, aGraph);
             }
         };
 
@@ -556,8 +557,8 @@ static void RenderWidget(HWND hwnd)
     // Gaming Button (ALWAYS LAST)
     if (gS.showGamingBtn != 0 && !RectIsZero(btnRc))
     {
-        const bool custom = gS.gamingButtonColor != CLR_INVALID && !WidgetSettings::t.high;
-        const COLORREF background = custom ? gS.gamingButtonColor : gS.bgColor;
+        const bool custom = Palette::active.gaming != CLR_INVALID;
+        const COLORREF background = custom ? Palette::active.gaming : Palette::active.panel;
         const BYTE aBtnBg = custom ? 255 : (aBg > 0 ? aBg : (BYTE)2);
         const BYTE aBtnBd = aBtnBg;
 
@@ -576,12 +577,12 @@ static void RenderWidget(HWND hwnd)
         g.FillPath(&bfill, &bpath);
 
         Gdiplus::Pen bpen(Gdiplus::Color(aBtnBd,
-            GetRValue(gS.borderColor), GetGValue(gS.borderColor), GetBValue(gS.borderColor)), 1.0f);
+            GetRValue(Palette::active.border), GetGValue(Palette::active.border), GetBValue(Palette::active.border)), 1.0f);
         g.DrawPath(&bpen, &bpath);
 
-        const COLORREF txt = custom ? Modern::buttonInk(background) :
-            Session::Active() ? RGB(0, 255, 0) : gS.textColor;
-        Gdiplus::SolidBrush btxt(Gdiplus::Color(aText, GetRValue(txt), GetGValue(txt), GetBValue(txt)));
+        const COLORREF txt = high ? GetSysColor(COLOR_HIGHLIGHTTEXT) :
+            custom ? Modern::buttonInk(background) : Palette::active.text;
+        Gdiplus::SolidBrush btxt(Gdiplus::Color(custom ? 255 : aText, GetRValue(txt), GetGValue(txt), GetBValue(txt)));
 
         const wchar_t* label = Gaming::Label();
 
@@ -697,6 +698,10 @@ void ApplyWidgetRect(HWND hwnd, const POINT* manual=nullptr, HMONITOR draggedTo=
             break;
         }
         if (dpi!=WidgetDpi() && pass==0) continue;
+        // Older profiles only stored free travel. Preserve their first
+        // displayed position before tracking content and display sizes separately.
+        if (!capture && !reference.workWidth && screen.name==reference.name && dpi==reference.dpi)
+            gS.placement=WidgetPlacement::capture(screen,pt,width,height,dpi);
         if (capture) {
             gS.placement=reference;
             gS.posX=pt.x;
@@ -707,8 +712,7 @@ void ApplyWidgetRect(HWND hwnd, const POINT* manual=nullptr, HMONITOR draggedTo=
     }
     placing=false;
     ApplyWidgetRegion(hwnd);
-    if (gGui && gGui->hwndSettings && IsWindowVisible(gGui->hwndSettings))
-        WidgetSettings::position(gGui->hwndSettings);
+    if (gGui) WidgetSettings::requestWallpaper(gGui->hwndSettings);
 }
 } // namespace
 
@@ -956,7 +960,7 @@ static LRESULT CALLBACK WidgetProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
 bool GuiInit(HINSTANCE hInst, GuiState& io)
 {
     gGui = &io;
-    Modern::customButtonColor = gS.buttonColor;
+    Modern::colorMode = gS.colorMode;
 
     INITCOMMONCONTROLSEX icc{ sizeof(icc), ICC_STANDARD_CLASSES | ICC_WIN95_CLASSES };
     InitCommonControlsEx(&icc);

@@ -42,7 +42,8 @@ static WidgetPlacement::Anchor ReadWidgetPosition(const std::wstring& ini)
     WidgetPlacement::Anchor a{ReadIniStr(ini,sec,L"display",L""),
         ReadIniStr(ini,sec,L"monitor",L""), ReadIniInt(ini,sec,L"x",-1),
         ReadIniInt(ini,sec,L"y",-1), ReadIniInt(ini,sec,L"freeX",-1),
-        ReadIniInt(ini,sec,L"freeY",-1), ReadIniInt(ini,sec,L"dpi",0)};
+        ReadIniInt(ini,sec,L"freeY",-1), ReadIniInt(ini,sec,L"dpi",0),
+        ReadIniInt(ini,sec,L"workWidth",0), ReadIniInt(ini,sec,L"workHeight",0)};
     return a.valid()?a:WidgetPlacement::Anchor{};
 }
 
@@ -71,6 +72,8 @@ void SaveWidgetPosition()
     add(L"freeX",std::to_wstring(a.freeX));
     add(L"freeY",std::to_wstring(a.freeY));
     add(L"dpi",std::to_wstring(a.dpi));
+    add(L"workWidth",std::to_wstring(a.workWidth));
+    add(L"workHeight",std::to_wstring(a.workHeight));
     // c_str supplies the second null terminator required by the Windows string list.
     if (!WritePrivateProfileSectionW(L"WidgetPosition",section.c_str(),ini.c_str()))
         OutputDebugStringW(L"Could not save the widget position.\n");
@@ -108,6 +111,11 @@ void LoadSettings()
     const std::wstring ini = GetAppDataIniPath();
     const wchar_t* sec = L"Widget";
 
+    const bool savedColors = ReadIniInt(ini,sec,L"bgColor",-1) != -1 ||
+        ReadIniInt(ini,sec,L"buttonColor",-1) != -1;
+    gS.colorMode = ClampInt(ReadIniInt(ini,sec,L"colorMode",0),0,2);
+    gS.palette = ClampInt(ReadIniInt(ini,sec,L"palette",savedColors ? 0 : 2),0,5);
+    gS.presetOpacity = ClampInt(ReadIniInt(ini,sec,L"presetOpacity",90),0,100);
     gS.cutoffPct = ClampInt(ReadIniInt(ini, sec, L"cutoffPct", 90), 1, 100);
     gS.bgAlphaPct = ClampInt(ReadIniInt(ini, sec, L"bgAlphaPct", 65), 0, 100);
     gS.textAlphaPct = ClampInt(ReadIniInt(ini, sec, L"textAlphaPct", 100), 0, 100);
@@ -174,6 +182,9 @@ void SaveSettings()
     const std::wstring ini = GetAppDataIniPath();
     const wchar_t* sec = L"Widget";
 
+    WriteIniInt(ini, sec, L"colorMode", gS.colorMode);
+    WriteIniInt(ini, sec, L"palette", gS.palette);
+    WriteIniInt(ini, sec, L"presetOpacity", gS.presetOpacity);
     WriteIniInt(ini, sec, L"cutoffPct", gS.cutoffPct);
     WriteIniInt(ini, sec, L"bgAlphaPct", gS.bgAlphaPct);
     WriteIniInt(ini, sec, L"textAlphaPct", gS.textAlphaPct);
